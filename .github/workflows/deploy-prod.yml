@@ -1,0 +1,58 @@
+name: Deploy to Production
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Что выкатываем"
+        required: true
+        default: "all"
+        type: choice
+        options:
+          - all
+          - backend
+          - frontend
+      confirm:
+        description: "Введите DEPLOY для подтверждения"
+        required: true
+        type: string
+
+jobs:
+  deploy:
+    name: Deploy to Prod Server
+    runs-on: ubuntu-latest
+    if: github.event.inputs.confirm == 'DEPLOY'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate compose config
+        run: docker compose config -q
+
+      - name: Check server configuration
+        run: |
+          if [ -z "${{ secrets.SERVER_HOST }}" ]; then
+            echo "SERVER_HOST не задан (сервер ещё не подключен). Dry-run пройден успешно!"
+            exit 0
+          fi
+          echo "Готово к деплою компонента: ${{ github.event.inputs.target }}"
+
+      # Когда появится сервер, раскомментируешь этот шаг:
+      # - name: Deploy over SSH
+      #   uses: appleboy/ssh-action@v1.1.0
+      #   with:
+      #     host: ${{ secrets.SERVER_HOST }}
+      #     username: ${{ secrets.SERVER_USER }}
+      #     key: ${{ secrets.SERVER_SSH_KEY }}
+      #     script: |
+      #       set -e
+      #       cd /opt/skycare
+      #       git fetch origin
+      #       git reset --hard origin/main
+      #       if [ "${{ github.event.inputs.target }}" = "all" ]; then
+      #         docker compose up -d --build
+      #       else
+      #         docker compose up -d --build ${{ github.event.inputs.target }}
+      #       fi
+      #       docker image prune -f
