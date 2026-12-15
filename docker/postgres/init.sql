@@ -322,8 +322,11 @@ GROUP BY t.id, t.airport_iata, t.direction, t.departure_location,
          t.arrival_location, t.departure_time, t.vehicle_number, t.capacity, t.status;
 
 -- ============================================================================
--- 7. БАЗОВЫЕ СПРАВОЧНЫЕ ДАННЫЕ (ИДЕМПОТЕНТНЫЙ SEED)
+-- 7. МИНИМАЛЬНЫЕ СИСТЕМНЫЕ СПРАВОЧНИКИ (IATA-коды и учётные записи персонала)
 -- ============================================================================
+-- Операционные таблицы (flights, delays, passes, transfers, baggage) и
+-- партнёрские ресурсы (hotels, cells) намеренно остаются пустыми — в работе
+-- они заполняются из API эмуляторов и кабинета сотрудника авиакомпании.
 
 INSERT INTO dictionaries.airlines (iata_code, name, contact_email, contact_phone) VALUES
     ('S7', 'S7 Airlines',         'ops@s7.example',       '+7 800 700-07-07'),
@@ -371,31 +374,3 @@ ON CONFLICT (login) DO NOTHING;
 INSERT INTO dictionaries.users (login, full_name, role, airline_id)
 VALUES ('admin', 'Администратор SkyCare', 'admin', NULL)
 ON CONFLICT (login) DO NOTHING;
-
-INSERT INTO dictionaries.hotels (name, address, city, airport_iata, total_rooms, contact_phone, contact_email, partner_name) VALUES
-    ('Аэро Плаза',     'Шоссейная ул., 2',      'Санкт-Петербург', 'LED', 40, '+7 812 000-00-01', 'frontdesk@aeroplaza.example', 'Aero Plaza Partners'),
-    ('Домодедово Эйр', 'Территория Аэропорт, 6', 'Москва',          'DME', 60, '+7 495 000-00-02', 'booking@dmeair.example',      'DME Hospitality'),
-    ('Скайпорт Отель', 'просп. Мозжерина, 10',   'Новосибирск',     'OVB', 35, '+7 383 000-00-03', 'rooms@skyport-ovb.example',   'SkyPort Group')
-ON CONFLICT (name, city) DO NOTHING;
-
-INSERT INTO dictionaries.cells (cell_number, airport_iata, location, max_weight_kg, status) VALUES
-    ('A-01', 'LED', 'Пулково, терминал 1, зона прилёта',     30.00, 'available'),
-    ('A-02', 'LED', 'Пулково, терминал 1, зона прилёта',     30.00, 'available'),
-    ('A-03', 'LED', 'Пулково, терминал 1, зона прилёта',     35.00, 'available'),
-    ('B-01', 'DME', 'Домодедово, сектор B, камера хранения', 35.00, 'available'),
-    ('B-02', 'DME', 'Домодедово, сектор B, камера хранения', 40.00, 'available')
-ON CONFLICT (location, cell_number) DO NOTHING;
-
-INSERT INTO data.transfers (airport_iata, direction, departure_location, arrival_location, departure_time, vehicle_number, capacity, status)
-SELECT 'LED', 'to_hotel', 'Пулково, выход 3', 'Отель Аэро Плаза',
-       CURRENT_TIMESTAMP + INTERVAL '1 hour', 'А777АА78', 18, 'scheduled'
-WHERE NOT EXISTS (
-    SELECT 1 FROM data.transfers WHERE vehicle_number = 'А777АА78' AND direction = 'to_hotel'
-);
-
-INSERT INTO data.transfers (airport_iata, direction, departure_location, arrival_location, departure_time, vehicle_number, capacity, status)
-SELECT 'LED', 'to_airport', 'Отель Аэро Плаза', 'Пулково, терминал 1',
-       CURRENT_TIMESTAMP + INTERVAL '7 hours', 'А777АА78', 18, 'scheduled'
-WHERE NOT EXISTS (
-    SELECT 1 FROM data.transfers WHERE vehicle_number = 'А777АА78' AND direction = 'to_airport'
-);
