@@ -1,0 +1,444 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SkyCare — Эмуляторы внешних систем</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+<div class="app-shell">
+  <aside class="sidebar">
+    <div class="sidebar-brand">
+      <div class="brand-row">
+        <span class="brand-logo">SkyCare</span>
+        <span class="brand-tag">emulators</span>
+      </div>
+      <div class="brand-sub">Внешние системы · порт 8081</div>
+    </div>
+
+    <nav class="nav" role="tablist">
+      <div class="nav-section-title">Входящий поток в SkyCare</div>
+      <button class="nav-btn active" data-tab="dcs" type="button">
+        <span class="nav-label">
+          <span>DCS / Поток S7</span>
+          <span class="nav-sub">Регистрации → PostgreSQL</span>
+        </span>
+        <span class="nav-count" id="count-dcs">0</span>
+      </button>
+
+      <div class="nav-section-title">Внешние партнёры</div>
+      <button class="nav-btn" data-tab="board" type="button">
+        <span class="nav-label">
+          <span>Онлайн-табло</span>
+          <span class="nav-sub">Задержки рейсов</span>
+        </span>
+        <span class="nav-count" id="count-board">0</span>
+      </button>
+
+      <button class="nav-btn" data-tab="pms" type="button">
+        <span class="nav-label">
+          <span>Система отеля (PMS)</span>
+          <span class="nav-sub">Квоты и брони</span>
+        </span>
+        <span class="nav-count" id="count-pms">0</span>
+      </button>
+
+      <button class="nav-btn" data-tab="transfer" type="button">
+        <span class="nav-label">
+          <span>Служба трансфера</span>
+          <span class="nav-sub">Подача машин</span>
+        </span>
+        <span class="nav-count" id="count-transfer">0</span>
+      </button>
+
+      <div class="nav-section-title">Отладка</div>
+      <button class="nav-btn" data-tab="logs" type="button">
+        <span class="nav-label">
+          <span>Журнал HTTP</span>
+          <span class="nav-sub">/api/logs</span>
+        </span>
+        <span class="nav-count" id="count-logs">0</span>
+      </button>
+    </nav>
+
+    <div class="sidebar-footer" id="sidebar-footer">
+      <a class="btn btn-sm" href="http://localhost:8082/" target="_blank" rel="noopener" style="text-decoration:none; width:100%">SkyCare Web (порт 8082) ↗</a>
+      <button class="btn btn-sm" id="btn-reset-all" type="button" style="width:100%">Сбросить демо-табло/PMS</button>
+      <div class="footer-links">
+        <a href="/docs" target="_blank" rel="noopener">Swagger API ↗</a>
+        <a href="http://localhost:8080/swagger-ui.html" target="_blank" rel="noopener">Backend Swagger ↗</a>
+      </div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <!-- TAB 1: AIRPORT BOARD -->
+    <section class="tab-panel" id="tab-board">
+      <div class="topbar">
+        <div>
+          <h1 class="page-title">Эмулятор онлайн-табло аэропорта</h1>
+          <p class="page-desc">Имитирует систему авиакомпании / табло вылетов: отдаёт время и причину задержки рейсов по запросу бэкенда.</p>
+        </div>
+        <div class="topbar-actions">
+          <label class="toggle" id="wrap-board-unavail">
+            <input type="checkbox" id="toggle-board-unavail">
+            <span>Симулировать сбой (503)</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Табло рейсов</h2>
+          <span class="mono" style="color:var(--muted)">GET /api/board/flights/{flight_number}</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Рейс</th>
+                <th>Маршрут</th>
+                <th>План → Факт</th>
+                <th>Задержка</th>
+                <th>Статус и причина</th>
+                <th>Действия</th>
+              </tr>
+            </thead>
+            <tbody id="board-flights-body"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Задать задержку рейса</h2>
+          </div>
+          <div class="card-body">
+            <form id="form-delay" class="form-grid">
+              <div class="field">
+                <label for="delay-flight">Рейс</label>
+                <select id="delay-flight" required></select>
+              </div>
+              <div class="field">
+                <label for="delay-hours">Задержка (часов)</label>
+                <input id="delay-hours" type="number" step="0.5" min="0" max="48" value="5" required>
+              </div>
+              <div class="field">
+                <label for="delay-reason-code">Код причины</label>
+                <select id="delay-reason-code">
+                  <option value="WEATHER">Метеоусловия</option>
+                  <option value="TECHNICAL">Техническая причина</option>
+                  <option value="LATE_AIRCRAFT">Позднее прибытие ВС</option>
+                  <option value="CREW">Экипаж</option>
+                  <option value="AIRSPACE">Ограничения ВП</option>
+                  <option value="OTHER">Иная причина</option>
+                </select>
+              </div>
+              <div class="field" style="grid-column: 1 / -1;">
+                <label for="delay-reason-text">Комментарий причины (необязательно)</label>
+                <input id="delay-reason-text" type="text" placeholder="Если пусто — подставится стандартное описание">
+              </div>
+              <div class="field">
+                <button class="btn btn-primary" type="submit">Применить задержку</button>
+              </div>
+            </form>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Добавить рейс на табло</h2>
+          </div>
+          <div class="card-body">
+            <form id="form-new-flight" class="form-grid">
+              <div class="field">
+                <label for="nf-number">Номер рейса</label>
+                <input id="nf-number" type="text" placeholder="SU-555" required>
+              </div>
+              <div class="field">
+                <label for="nf-origin">Откуда (IATA)</label>
+                <input id="nf-origin" type="text" value="LED" maxlength="3" required>
+              </div>
+              <div class="field">
+                <label for="nf-dest">Куда (IATA)</label>
+                <input id="nf-dest" type="text" value="SVO" maxlength="3" required>
+              </div>
+              <div class="field">
+                <label for="nf-dep">Плановый вылет</label>
+                <input id="nf-dep" type="datetime-local" value="2026-10-20T18:00" required>
+              </div>
+              <div class="field">
+                <button class="btn" type="submit">Добавить на табло</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: HOTEL PMS -->
+    <section class="tab-panel" id="tab-pms">
+      <div class="topbar">
+        <div>
+          <h1 class="page-title">Эмулятор системы отеля (PMS)</h1>
+          <p class="page-desc">Имитирует PMS гостиниц-партнёров: управляет квотами, принимает запросы на бронирование и освобождает номера при отмене.</p>
+        </div>
+        <div class="topbar-actions toggles">
+          <label class="toggle" id="wrap-pms-noquota">
+            <input type="checkbox" id="toggle-pms-noquota">
+            <span>Имитировать «Нет мест» (409)</span>
+          </label>
+          <label class="toggle" id="wrap-pms-unavail">
+            <input type="checkbox" id="toggle-pms-unavail">
+            <span>Симулировать сбой (503)</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="grid-2" id="pms-hotels-grid"></div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Принятые бронирования</h2>
+          <span class="mono" style="color:var(--muted)">POST /api/pms/bookings</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Код брони</th>
+                <th>Отель / Комната</th>
+                <th>Пассажир и рейс</th>
+                <th>Статус</th>
+                <th>Ответ PMS</th>
+                <th>Действие</th>
+              </tr>
+            </thead>
+            <tbody id="pms-bookings-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: TRANSFER DISPATCH -->
+    <section class="tab-panel" id="tab-transfer">
+      <div class="topbar">
+        <div>
+          <h1 class="page-title">Эмулятор службы трансфера / агрегатора такси</h1>
+          <p class="page-desc">Принимает списки пассажиров от SkyCare, автоматически подбирает транспорт по числу человек и ведёт статусы подачи.</p>
+        </div>
+        <div class="topbar-actions toggles">
+          <label class="toggle" id="wrap-tr-noveh">
+            <input type="checkbox" id="toggle-tr-noveh">
+            <span>Нет свободных машин (409)</span>
+          </label>
+          <label class="toggle" id="wrap-tr-unavail">
+            <input type="checkbox" id="toggle-tr-unavail">
+            <span>Симулировать сбой (503)</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Заявки диспетчерской</h2>
+          <span class="mono" style="color:var(--muted)">POST /api/transfer/dispatch</span>
+        </div>
+        <div class="card-body" id="transfer-orders-list"></div>
+      </div>
+    </section>
+
+    <!-- TAB 4: HTTP REQUEST LOGS -->
+    <section class="tab-panel" id="tab-logs">
+      <div class="topbar">
+        <div>
+          <h1 class="page-title">Журнал входящих HTTP-запросов</h1>
+          <p class="page-desc">В реальном времени фиксирует все обращения к эмуляторам табло, PMS и трансфера.</p>
+        </div>
+        <div class="topbar-actions">
+          <select id="log-filter" class="btn">
+            <option value="">Все системы</option>
+            <option value="board">Онлайн-табло (/api/board)</option>
+            <option value="pms">Отель PMS (/api/pms)</option>
+            <option value="transfer">Трансфер (/api/transfer)</option>
+          </select>
+          <button class="btn btn-danger" id="btn-clear-logs" type="button">Очистить журнал</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div id="logs-list"></div>
+      </div>
+    </section>
+
+    <!-- TAB 5: DCS S7 STREAM EMULATOR (DEFAULT TAB) -->
+    <section class="tab-panel active" id="tab-dcs">
+      <div class="topbar">
+        <div>
+          <h1 class="page-title">Поставщик данных DCS (S7 Airlines)</h1>
+          <p class="page-desc">Имитация системы регистрации авиакомпании: отправка расписания и посадочных талонов в SkyCare Backend (PostgreSQL).</p>
+        </div>
+        <div class="topbar-actions">
+          <span class="badge badge-muted" id="dcs-backend-badge">Проверка связи с БД…</span>
+          <span class="badge badge-muted" id="dcs-stream-badge">Поток остановлен</span>
+        </div>
+      </div>
+
+      <!-- LIVE POSTGRESQL METRICS BAR -->
+      <div class="db-metrics-bar">
+        <div class="db-metric">
+          <div class="db-metric-val" id="pg-flights">—</div>
+          <div class="db-metric-lbl">Рейсов (data.flights)</div>
+        </div>
+        <div class="db-metric">
+          <div class="db-metric-val" id="pg-passengers">—</div>
+          <div class="db-metric-lbl">Пассажиров (data.passengers)</div>
+        </div>
+        <div class="db-metric">
+          <div class="db-metric-val" id="pg-checkins">—</div>
+          <div class="db-metric-lbl">Посадочных (dictionaries)</div>
+        </div>
+        <div class="db-metric">
+          <div class="db-metric-val" id="pg-dups">—</div>
+          <div class="db-metric-lbl">Отклонено дублей (409)</div>
+        </div>
+      </div>
+
+      <!-- UNIFIED OPERATIONS CONSOLE -->
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Управление потоком S7 DCS</h2>
+          <span id="dcs-dataset-info" class="mono" style="font-size:11.5px; color:var(--muted)">Загрузка статуса…</span>
+        </div>
+
+        <div class="workflow-list">
+          <div class="workflow-row">
+            <span class="workflow-idx">01</span>
+            <div>
+              <div class="workflow-title">
+                <span>Генерация датасета</span>
+                <span class="badge badge-muted" id="step1-badge">Не создан</span>
+              </div>
+              <div class="workflow-desc">100 000 пассажиров (РФ + иностранцы), 9 000 рейсов на 90 дней и ~38 000 регистраций.</div>
+            </div>
+            <div class="workflow-actions">
+              <button class="btn btn-navy" id="btn-dcs-gen" type="button">Сгенерировать (100к)</button>
+            </div>
+          </div>
+
+          <div class="workflow-row">
+            <span class="workflow-idx">02</span>
+            <div>
+              <div class="workflow-title">
+                <span>Загрузка расписания рейсов</span>
+                <span class="badge badge-muted" id="step2-badge">Ожидает</span>
+              </div>
+              <div class="workflow-desc">Отправляет 1 000 рейсов в PostgreSQL и синхронизирует 10 примеров S7 на вкладку «Онлайн-табло».</div>
+            </div>
+            <div class="workflow-actions">
+              <button class="btn" id="btn-dcs-push-flights" type="button">Отправить расписание</button>
+            </div>
+          </div>
+
+          <div class="workflow-row">
+            <span class="workflow-idx">03</span>
+            <div>
+              <div class="workflow-title">
+                <span>Поток регистраций и нагрузка</span>
+                <span class="badge badge-muted" id="step3-badge">Готов</span>
+              </div>
+              <div class="workflow-desc">Потоковая отправка по 1 записи с интервалом или пакетный нагрузочный прогон.</div>
+            </div>
+            <div class="workflow-actions">
+              <label class="inline-param">Интервал, с
+                <input id="dcs-interval" type="number" step="0.5" min="0.2" max="60" value="3.0">
+              </label>
+              <label class="inline-param">± с
+                <input id="dcs-jitter" type="number" step="0.5" min="0" max="15" value="1.0">
+              </label>
+              <button class="btn btn-primary" id="btn-dcs-start" type="button">Запустить поток</button>
+              <button class="btn btn-danger" id="btn-dcs-stop" type="button">Остановить</button>
+              <button class="btn" id="btn-dcs-send-one" type="button">+1 запись</button>
+              <button class="btn" id="btn-dcs-dup" type="button">Дубль (409)</button>
+              <button class="btn" id="btn-dcs-load" type="button">Нагрузка 500</button>
+            </div>
+          </div>
+        </div>
+
+        <details class="conn-bar">
+          <summary>Подключение к SkyCare Backend (<span class="mono" id="dcs-target-preview">http://backend:8080</span>)</summary>
+          <div class="form-grid" style="margin-top:10px">
+            <div class="field">
+              <label for="dcs-target">URL бэкенда SkyCare</label>
+              <input id="dcs-target" type="text" value="http://127.0.0.1:8080">
+            </div>
+            <div class="field">
+              <label for="dcs-key">X-Api-Key</label>
+              <input id="dcs-key" type="text" value="skycare-dcs-demo-key">
+            </div>
+          </div>
+        </details>
+      </div>
+
+      <!-- BOTTOM 2 COLUMNS: LIVE DB TABLE + MANUAL JSON -->
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Последние записи в PostgreSQL</h2>
+            <button class="btn btn-sm" id="btn-dcs-refresh-db" type="button">Обновить</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Рейс</th>
+                  <th>Пассажир</th>
+                  <th>PNR / Место</th>
+                  <th>Посадочный</th>
+                </tr>
+              </thead>
+              <tbody id="dcs-recent-body">
+                <tr><td colspan="4" style="text-align:center; color:var(--muted); padding:20px">Загрузка данных из PostgreSQL…</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Ручная отправка JSON</h2>
+            <div style="display:flex; gap:6px; flex-wrap:wrap">
+              <button class="btn btn-sm" id="btn-tpl-ru" type="button">РФ (200)</button>
+              <button class="btn btn-sm" id="btn-tpl-de" type="button">DE (200)</button>
+              <button class="btn btn-sm" id="btn-tpl-bad" type="button">Невалидный (400)</button>
+            </div>
+          </div>
+          <div class="card-body">
+            <textarea id="dcs-custom-json" rows="8" class="mono json-editor" placeholder="Выберите шаблон выше или вставьте свой JSON регистрации…"></textarea>
+            <button class="btn btn-navy" id="btn-dcs-send-custom" type="button" style="margin-top:10px; width:100%">Отправить JSON в SkyCare</button>
+
+            <div id="dcs-result-banner" class="result-line" style="display:none"></div>
+            <details style="margin-top:10px" open>
+              <summary style="cursor:pointer; font-size:12px; color:var(--muted); font-weight:600">Ответ сервера (JSON)</summary>
+              <pre id="dcs-last-out" class="mono json-viewer">Ожидание отправки…</pre>
+            </details>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script src="/static/app.js"></script>
+<script src="/static/dcs-tab.js"></script>
+<!-- Опциональный тестовый клиент для ручной проверки API. Чтобы убрать, удалите эту строку и файл static/demo-tester.js -->
+<script src="/static/demo-tester.js"></script>
+</body>
+</html>
