@@ -17,10 +17,11 @@
   let toastTimer = null;
   function showToast(text, isError = false) {
     const el = $('toast');
+    if (!el) return;
     el.textContent = text;
     el.className = 'toast visible' + (isError ? ' error' : '');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.remove('visible'), 3200);
+    toastTimer = setTimeout(() => el.classList.remove('visible'), 3000);
   }
 
   async function api(url, options = {}) {
@@ -30,7 +31,7 @@
     });
     const data = await res.json().catch(() => null);
     if (!res.ok) {
-      const msg = data?.error?.message || data?.detail || `HTTP ${res.status}`;
+      const msg = data?.error?.message || data?.detail || `Ошибка ${res.status}`;
       throw new Error(msg);
     }
     return data;
@@ -41,39 +42,10 @@
     return iso.replace('T', ' ').slice(0, 16);
   }
 
-  function formatDelay(minutes) {
-    if (!minutes) return '0 мин';
-    const h = Math.floor(minutes / 60);
-    const m = minutes % 60;
-    if (h === 0) return `${m} мин`;
-    if (m === 0) return `${h} ч`;
-    return `${h} ч ${m} мин`;
-  }
-
-  function flightStatusBadge(status) {
-    if (status === 'delayed') return '<span class="badge badge-warn">Задержан</span>';
-    if (status === 'cancelled') return '<span class="badge badge-err">Отменён</span>';
-    return '<span class="badge badge-ok">По расписанию</span>';
-  }
-
-  function transferStatusBadge(status) {
-    const map = {
-      accepted: ['badge-info', 'Принята'],
-      dispatched: ['badge-warn', 'В пути к терминалу'],
-      arrived: ['badge-ok', 'Подан к выходу'],
-      completed: ['badge-muted', 'Завершена'],
-      cancelled: ['badge-err', 'Отменена'],
-    };
-    const [cls, label] = map[status] || ['badge-muted', status];
-    return `<span class="badge ${cls}">${esc(label)}</span>`;
-  }
-
   function systemBadge(sys) {
     const map = {
       dcs: ['badge-info', 'DCS'],
-      pms: ['badge-warn', 'PMS'],
-      transfer: ['badge-ok', 'Трансфер'],
-      notifications: ['badge-info', 'SMS/Push'],
+      notifications: ['badge-ok', 'SMS/Push'],
     };
     const [cls, label] = map[sys] || ['badge-muted', sys];
     return `<span class="badge ${cls}">${label}</span>`;
@@ -119,139 +91,14 @@
     }
   }
 
-  function renderPms() {
-    const { hotels, bookings, settings } = state.pms;
-    const activeBookings = bookings.filter((b) => b.status === 'confirmed').length;
-    $('count-pms').textContent = activeBookings;
-
-    $('toggle-pms-noquota').checked = settings.force_no_quota;
-    $('wrap-pms-noquota').classList.toggle('active-alert', settings.force_no_quota);
-    $('toggle-pms-unavail').checked = settings.simulate_unavailable;
-    $('wrap-pms-unavail').classList.toggle('active-alert', settings.simulate_unavailable);
-
-    const grid = $('pms-hotels-grid');
-    grid.innerHTML = hotels
-      .map((h) => {
-        const q = h.quotas[0] || { date: state.demo_date, total: 0, booked: 0, available: 0 };
-        const pct = q.total > 0 ? Math.min(100, Math.round((q.booked / q.total) * 100)) : 100;
-        const isFull = q.available === 0;
-        return `
-          <div class="card" style="margin-bottom:0">
-            <div class="card-header">
-              <div>
-                <h3 class="card-title">${esc(h.name)} <span class="mono" style="color:var(--muted);font-weight:400">${esc(h.hotel_id)}</span></h3>
-                <div style="font-size:12px;color:var(--muted)">${esc(h.address)} · ${esc(h.distance_km)} км от аэропорта</div>
-              </div>
-              <span class="badge ${isFull ? 'badge-err' : 'badge-ok'}">Свободно: ${q.available} из ${q.total}</span>
-            </div>
-            <div class="card-body">
-              <div class="quota-row">
-                <span class="mono" style="color:var(--muted)">Дата квоты: ${esc(q.date)}</span>
-                <span class="mono">Занято: ${q.booked}</span>
-              </div>
-              <div class="quota-bar"><div class="quota-fill ${isFull ? 'full' : ''}" style="width:${pct}%"></div></div>
-              <form class="quota-row" data-quota-form="${esc(h.hotel_id)}" data-quota-date="${esc(q.date)}" style="margin-top:12px">
-                <label style="font-size:12px;color:var(--muted)">Изменить общую квоту:</label>
-                <div style="display:flex;gap:6px">
-                  <input type="number" min="${q.booked}" max="500" value="${q.total}" style="width:76px;padding:5px 8px;border:1px solid var(--border-strong);border-radius:7px">
-                  <button class="btn btn-sm" type="submit">Сохранить</button>
-                </div>
-              </form>
-            </div>
-          </div>`;
-      })
-      .join('');
-
-    const tbody = $('pms-bookings-body');
-    if (!bookings.length) {
-      tbody.innerHTML = '<tr><td colspan="6" class="empty-state">Бронирований пока нет. Когда бэкенд (или тестовый клиент) отправит POST /api/pms/bookings, запись появится здесь.</td></tr>';
-      return;
-    }
-
-    tbody.innerHTML = bookings
-      .map((b) => {
-        const badge = b.status === 'confirmed'
-          ? '<span class="badge badge-ok">Забронирован</span>'
-          : '<span class="badge badge-muted">Отменён</span>';
-        return `
-          <tr>
-            <td class="mono"><strong>${esc(b.booking_ref)}</strong><div style="color:var(--muted)">${esc(b.date)}</div></td>
-            <td>${esc(b.hotel_name)}<div class="mono" style="color:var(--muted)">Комната №${esc(b.room_number)}</div></td>
-            <td>
-              <strong>${esc(b.passenger_name)}</strong>
-              <div class="mono" style="color:var(--muted)">${esc(b.flight_number)}${b.pnr ? ' · PNR ' + esc(b.pnr) : ''}${b.case_id ? ' · ' + esc(b.case_id) : ''}</div>
-            </td>
-            <td>${badge}</td>
-            <td style="font-size:12.5px;color:var(--muted)">${esc(b.message)}</td>
-            <td>
-              ${b.status === 'confirmed'
-                ? `<button class="btn btn-sm btn-danger" data-act="cancel-booking" data-ref="${esc(b.booking_ref)}">Отменить</button>`
-                : '—'}
-            </td>
-          </tr>`;
-      })
-      .join('');
-  }
-
-  function renderTransfer() {
-    const { orders, settings } = state.transfer;
-    const activeOrders = orders.filter((o) => !['completed', 'cancelled'].includes(o.status)).length;
-    $('count-transfer').textContent = activeOrders;
-
-    $('toggle-tr-noveh').checked = settings.simulate_no_vehicles;
-    $('wrap-tr-noveh').classList.toggle('active-alert', settings.simulate_no_vehicles);
-    $('toggle-tr-unavail').checked = settings.simulate_unavailable;
-    $('wrap-tr-unavail').classList.toggle('active-alert', settings.simulate_unavailable);
-
-    const container = $('transfer-orders-list');
-    if (!orders.length) {
-      container.innerHTML = '<div class="empty-state">Заявок на подачу транспорта пока нет. Отправьте список пассажиров на POST /api/transfer/dispatch.</div>';
-      return;
-    }
-
-    container.innerHTML = orders
-      .map((o) => {
-        const chips = o.passengers
-          .map((p) => `<span class="chip"><strong>${esc(p.full_name)}</strong>${p.pnr ? ` <span class="mono">(${esc(p.pnr)})</span>` : ''}${p.seat ? ` · ${esc(p.seat)}` : ''}</span>`)
-          .join('');
-        const isFinal = o.status === 'completed' || o.status === 'cancelled';
-        return `
-          <div class="order-card">
-            <div class="order-head">
-              <div>
-                <strong class="mono">${esc(o.order_id)}</strong> · Рейс <strong>${esc(o.flight_number)}</strong>
-                <span style="margin-left:8px">${transferStatusBadge(o.status)}</span>
-              </div>
-              <span class="badge badge-muted">${esc(o.vehicle_label)} · ${esc(o.plate_number)}</span>
-            </div>
-            <div class="order-meta">
-              <span><strong>Откуда:</strong> ${esc(o.pickup_point)}</span>
-              <span><strong>Куда:</strong> ${esc(o.dropoff_point)}</span>
-              <span><strong>Водитель:</strong> ${esc(o.driver_name)} (${esc(o.driver_phone)})</span>
-              <span><strong>Подача:</strong> ~${o.eta_minutes} мин</span>
-            </div>
-            <div style="font-size:12px;color:var(--muted)">Список пассажиров (${o.passengers_count}):</div>
-            <div class="passenger-chips">${chips}</div>
-            <div style="font-size:12.5px;color:var(--muted);margin-bottom:10px">${esc(o.message)}</div>
-            ${!isFinal ? `
-              <div class="order-actions">
-                ${o.status === 'accepted' ? `<button class="btn btn-sm btn-primary" data-act="tr-status" data-id="${esc(o.order_id)}" data-status="dispatched">Выехал к терминалу</button>` : ''}
-                ${o.status === 'dispatched' ? `<button class="btn btn-sm btn-primary" data-act="tr-status" data-id="${esc(o.order_id)}" data-status="arrived">Подан к выходу</button>` : ''}
-                ${o.status === 'arrived' ? `<button class="btn btn-sm btn-primary" data-act="tr-status" data-id="${esc(o.order_id)}" data-status="completed">Завершить поездку</button>` : ''}
-                <button class="btn btn-sm btn-danger" data-act="tr-status" data-id="${esc(o.order_id)}" data-status="cancelled">Отменить</button>
-              </div>` : ''}
-          </div>`;
-      })
-      .join('');
-  }
-
   function renderLogs() {
-    const filter = $('log-filter').value;
-    const allLogs = state.logs || [];
-    $('count-logs').textContent = allLogs.length;
+    const filter = $('log-filter')?.value || '';
+    const allLogs = state?.logs || [];
+    if ($('count-logs')) $('count-logs').textContent = allLogs.length;
 
     const logs = filter ? allLogs.filter((l) => l.system === filter) : allLogs;
     const container = $('logs-list');
+    if (!container) return;
     if (!logs.length) {
       container.innerHTML = '<div class="empty-state">Запросов пока не поступало</div>';
       return;
@@ -276,11 +123,11 @@
             </summary>
             <div class="log-payloads">
               <div>
-                <div style="font-size:11.5px;color:var(--muted);margin-bottom:4px">Request</div>
+                <div style="font-size:11.5px;color:var(--muted);margin-bottom:4px">Запрос</div>
                 ${reqJson}
               </div>
               <div>
-                <div style="font-size:11.5px;color:var(--muted);margin-bottom:4px">Response</div>
+                <div style="font-size:11.5px;color:var(--muted);margin-bottom:4px">Ответ</div>
                 ${respJson}
               </div>
             </div>
@@ -297,19 +144,12 @@
     });
   }
 
-  function renderAll() {
-    if (!state) return;
-    renderPms();
-    renderTransfer();
-    renderNotifications();
-    renderLogs();
-  }
-
   async function refresh() {
     try {
       state = await api('/api/admin/state');
-      renderAll();
-    } catch (e) {
+      renderNotifications();
+      renderLogs();
+    } catch {
       // silent during background poll
     }
   }
@@ -341,114 +181,19 @@
     await refresh();
   });
 
-  // Delegated clicks for board, pms, transfer
-  document.addEventListener('click', async (e) => {
-    const btn = e.target.closest('button[data-act]');
-    if (!btn) return;
-    const act = btn.dataset.act;
-    try {
-      if (act === 'quick-delay') {
-        const f = state.board.flights.find((x) => x.flight_id === btn.dataset.id);
-        const nextMin = (f ? f.delay_minutes : 0) + 120;
-        await api(`/api/board/flights/${encodeURIComponent(btn.dataset.id)}/delay`, {
-          method: 'PATCH',
-          body: JSON.stringify({ delay_minutes: nextMin, reason_code: f?.delay_reason_code || 'WEATHER' }),
-        });
-        showToast(`Задержка увеличена до ${formatDelay(nextMin)}`);
-      } else if (act === 'reset-delay') {
-        await api(`/api/board/flights/${encodeURIComponent(btn.dataset.id)}/reset`, { method: 'POST' });
-        showToast('Рейс возвращён в расписание');
-      } else if (act === 'cancel-flight') {
-        await api(`/api/board/flights/${encodeURIComponent(btn.dataset.id)}/delay`, {
-          method: 'PATCH',
-          body: JSON.stringify({ status: 'cancelled', reason_code: 'OTHER', reason_text: 'Рейс отменён авиакомпанией' }),
-        });
-        showToast('Рейс помечен как отменённый');
-      } else if (act === 'cancel-booking') {
-        await api(`/api/pms/bookings/${encodeURIComponent(btn.dataset.ref)}`, { method: 'DELETE' });
-        showToast('Бронь отменена, номер возвращён в квоту');
-      } else if (act === 'tr-status') {
-        await api(`/api/transfer/orders/${encodeURIComponent(btn.dataset.id)}/status`, {
-          method: 'PATCH',
-          body: JSON.stringify({ status: btn.dataset.status }),
-        });
-        showToast('Статус заявки трансфера обновлён');
-      }
-      await refresh();
-    } catch (err) {
-      showToast(err.message, true);
-    }
-  });
+  $('log-filter')?.addEventListener('change', renderLogs);
 
-  document.addEventListener('submit', async (e) => {
-    const form = e.target.closest('form[data-quota-form]');
-    if (!form) return;
-    e.preventDefault();
-    const hotelId = form.dataset.quotaForm;
-    const qDate = form.dataset.quotaDate;
-    const total = parseInt(form.querySelector('input').value, 10);
-    try {
-      await api(`/api/pms/hotels/${encodeURIComponent(hotelId)}/quota`, {
-        method: 'PUT',
-        body: JSON.stringify({ date: qDate, total }),
-      });
-      showToast('Квота отеля обновлена');
-      await refresh();
-    } catch (err) {
-      showToast(err.message, true);
-    }
-  });
-
-  // Simulation toggles
-  async function savePmsSettings() {
-    await api('/api/pms/settings', {
-      method: 'PUT',
-      body: JSON.stringify({
-        force_no_quota: $('toggle-pms-noquota').checked,
-        simulate_unavailable: $('toggle-pms-unavail').checked,
-      }),
-    });
-    await refresh();
-  }
-  $('toggle-pms-noquota').addEventListener('change', savePmsSettings);
-  $('toggle-pms-unavail').addEventListener('change', savePmsSettings);
-
-  async function saveTransferSettings() {
-    await api('/api/transfer/settings', {
-      method: 'PUT',
-      body: JSON.stringify({
-        simulate_no_vehicles: $('toggle-tr-noveh').checked,
-        simulate_unavailable: $('toggle-tr-unavail').checked,
-      }),
-    });
-    await refresh();
-  }
-  $('toggle-tr-noveh').addEventListener('change', saveTransferSettings);
-  $('toggle-tr-unavail').addEventListener('change', saveTransferSettings);
-
-  $('log-filter').addEventListener('change', renderLogs);
-
-  $('btn-clear-logs').addEventListener('click', async () => {
+  $('btn-clear-logs')?.addEventListener('click', async () => {
     await api('/api/logs', { method: 'DELETE' });
     openLogIds.clear();
     showToast('Журнал очищен');
     await refresh();
   });
 
-  $('btn-reset-all').addEventListener('click', async () => {
-    await api('/api/reset', { method: 'POST' });
-    openLogIds.clear();
-    showToast('Все эмуляторы сброшены в исходное состояние');
-    await refresh();
-  });
-
-  // Public hooks for optional extensions (such as demo-tester.js)
   window.skycareRefresh = refresh;
-  window.skycareGetState = () => state;
 
   refresh();
   setInterval(() => {
-    // Pause background re-render while user is editing an input inside a form
     const tag = document.activeElement?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
     refresh();

@@ -1,7 +1,6 @@
 package ru.skycare;
 
 import static org.hamcrest.Matchers.containsString;
-import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.is;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -14,6 +13,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -57,8 +58,23 @@ class SpringContextSmokeTest {
                 .andExpect(status().isOk())
                 .andExpect(header().string("Access-Control-Allow-Origin", "http://localhost:3000"));
 
+        // Swagger UI и /v3/api-docs закрыты HTTP Basic Auth
         mvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(header().string("WWW-Authenticate", containsString("Basic")));
+
+        mvc.perform(get("/swagger-ui.html"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(header().string("WWW-Authenticate", containsString("Basic")));
+
+        String wrongAuth = "Basic " + Base64.getEncoder().encodeToString("swagger:wrong".getBytes(StandardCharsets.UTF_8));
+        mvc.perform(get("/v3/api-docs").header("Authorization", wrongAuth))
+                .andExpect(status().isUnauthorized());
+
+        String validAuth = "Basic " + Base64.getEncoder().encodeToString("swagger:skycare-docs-dev".getBytes(StandardCharsets.UTF_8));
+        mvc.perform(get("/v3/api-docs").header("Authorization", validAuth))
                 .andExpect(status().isOk())
+                .andExpect(header().string("X-Robots-Tag", containsString("noindex")))
                 .andExpect(jsonPath("$.openapi").exists())
                 .andExpect(jsonPath("$.info.title", is("SkyCare API")));
 
@@ -70,15 +86,6 @@ class SpringContextSmokeTest {
     @Test
     void fullHttpFlowWithDcsValidationWorks() throws Exception {
         String terminalToken = login("terminal");
-        String airlineToken = login("airline");
-
-        // Манифест DCS доступен сотруднику авиакомпании
-        mvc.perform(get("/api/v1/dcs/flights/SU1234/manifest")
-                        .param("date", "2026-10-20")
-                        .header("Authorization", "Bearer " + airlineToken))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$", hasSize(greaterThanOrEqualTo(3))))
-                .andExpect(jsonPath("$[0].provider", is("astra_dcs")));
 
         // Поддельный посадочный (пассажира нет в DCS) -> 404 PASSENGER_NOT_IN_DCS
         String forged = TestBarcodes.onSu1234("FORGED/USER", "NOPE999", "022F");
@@ -166,12 +173,18 @@ class SpringContextSmokeTest {
                         .content(flightPayload))
                 .andExpect(status().isForbidden());
 
-        // Даже на DCS-эндпоинте /integrations/dcs/flights X-Api-Key без роли airline_staff -> 401 UNAUTHORIZED
-        mvc.perform(post("/api/v1/integrations/dcs/flights")
+        // Загрузка рейсов через X-Api-Key запрещена -> 401 UNAUTHORIZED, дублирующий DCS-эндпоинт рейсов удалён -> 404
+        mvc.perform(post("/api/v1/flights")
                         .header("X-Api-Key", "skycare-dcs-demo-key")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(flightPayload))
                 .andExpect(status().isUnauthorized());
+
+        mvc.perform(post("/api/v1/integrations/dcs/flights")
+                        .header("Authorization", "Bearer " + airlineToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(flightPayload))
+                .andExpect(status().isNotFound());
 
         String checkInPayload = """
                 {
@@ -256,6 +269,14 @@ class SpringContextSmokeTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.check_ins_count", is(1)))
                 .andExpect(jsonPath("$.duplicates_rejected", is(1)));
+
+        // Чтение последних регистраций работает по Bearer (admin, airline_staff, passenger_terminal) без X-Api-Key
+        for (String tok : new String[]{adminToken, airlineToken, terminalToken}) {
+            mvc.perform(get("/api/v1/integrations/dcs/check-ins")
+                            .header("Authorization", "Bearer " + tok))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$[0].event_id", is("EVT-SMOKE-001")));
+        }
     }
 
     private String login(String user) throws Exception {

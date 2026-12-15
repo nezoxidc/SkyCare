@@ -22,7 +22,7 @@ public class OpenApiConfig {
                         .version("0.3.0-mvp")
                         .description("Контракт MVP v1 + шлюз приёма потока DCS (PostgreSQL). "
                                 + "Поля JSON в snake_case, время ISO-8601 без зоны, перечисления в нижнем регистре. "
-                                + "Для эндпоинтов /api/v1/integrations/dcs/* можно указать X-Api-Key: skycare-dcs-demo-key."))
+                                + "Для эндпоинтов /api/v1/integrations/dcs/* передавайте заголовок X-Api-Key или Bearer-токен."))
                 .components(new Components()
                         .addSecuritySchemes(BEARER, new SecurityScheme()
                                 .type(SecurityScheme.Type.HTTP)
@@ -32,7 +32,7 @@ public class OpenApiConfig {
                                 .type(SecurityScheme.Type.APIKEY)
                                 .in(SecurityScheme.In.HEADER)
                                 .name("X-Api-Key")
-                                .description("Ключ поставщика DCS (демо: skycare-dcs-demo-key)")))
+                                .description("Ключ поставщика DCS (задаётся в SKYCARE_DCS_API_KEY)")))
                 .addSecurityItem(new SecurityRequirement().addList(BEARER))
                 .addSecurityItem(new SecurityRequirement().addList(DCS_KEY));
     }

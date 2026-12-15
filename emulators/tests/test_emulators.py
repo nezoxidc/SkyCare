@@ -9,94 +9,46 @@ client = TestClient(app)
 
 def setup_function() -> None:
     store.reset()
-    store.clear_logs()
     notif_store.reset()
 
 
 def test_health_and_admin_state() -> None:
     res = client.get("/health")
     assert res.status_code == 200
-    assert res.json()["status"] == "ok"
+    body = res.json()
+    assert body["status"] == "ok"
+    assert "dcs" in body["emulators"]
+    assert "notifications" in body["emulators"]
+    assert "pms" not in body["emulators"]
+    assert "transfer" not in body["emulators"]
 
     state = client.get("/api/admin/state")
     assert state.status_code == 200
-    assert "pms" in state.json()
-    assert "transfer" in state.json()
+    assert "logs" in state.json()
 
 
-def test_pms_booking_quota_and_cancellation() -> None:
-    q = client.get("/api/pms/hotels/HT-01/quota", params={"date": "2026-10-20"})
-    assert q.status_code == 200
-    assert q.json()["available"] == 5
-
-    b = client.post(
-        "/api/pms/bookings",
-        json={
-            "hotel_id": "HT-01",
-            "date": "2026-10-20",
-            "passenger_name": "IVANOV IVAN",
-            "pnr": "ABC1234",
-            "flight_number": "SU1234",
-            "case_id": "CASE-0001",
-        },
-    )
-    assert b.status_code == 200
-    data = b.json()
-    assert data["message"] == "Запрос принят, номер из квоты забронирован"
-    assert data["remaining_quota"] == 4
-
-    c = client.delete(f"/api/pms/bookings/{data['booking_ref']}")
-    assert c.status_code == 200
-    assert c.json()["status"] == "cancelled"
-    assert c.json()["remaining_quota"] == 5
-
-    client.put("/api/pms/settings", json={"force_no_quota": True, "simulate_unavailable": False})
-    fail = client.post(
-        "/api/pms/bookings",
-        json={
-            "date": "2026-10-20",
-            "passenger_name": "PETROV PETR",
-            "flight_number": "SU1234",
-        },
-    )
-    assert fail.status_code == 409
-    assert fail.json()["error"]["code"] == "NO_QUOTA"
-
-
-def test_transfer_dispatch_auto_vehicle_and_upgrade() -> None:
-    res = client.post(
-        "/api/transfer/dispatch",
-        json={
-            "flight_number": "SU1234",
-            "passengers": [
-                {"full_name": "IVANOV IVAN", "pnr": "ABC1234", "seat": "12A"},
-                {"full_name": "PETROVA ANNA", "pnr": "DEF5678", "seat": "14C"},
-            ],
-        },
-    )
-    assert res.status_code == 200
-    order = res.json()
-    assert order["vehicle_type"] == "taxi"
-    assert order["passengers_count"] == 2
-
-    client.post(f"/api/transfer/orders/{order['order_id']}/passengers", json={"full_name": "PASS THREE"})
-    upg = client.post(f"/api/transfer/orders/{order['order_id']}/passengers", json={"full_name": "PASS FOUR"})
-    assert upg.status_code == 200
-    assert upg.json()["vehicle_type"] == "minivan"
-    assert upg.json()["passengers_count"] == 4
-
-    st = client.patch(f"/api/transfer/orders/{order['order_id']}/status", json={"status": "dispatched"})
-    assert st.status_code == 200
-    assert st.json()["status"] == "dispatched"
+def test_removed_providers_return_404() -> None:
+    assert client.get("/api/pms/hotels").status_code == 404
+    assert client.get("/api/transfer/orders").status_code == 404
+    assert client.get("/api/board/flights").status_code == 404
 
 
 def test_notifications_gateway_and_503_simulation() -> None:
     ok = client.post(
         "/api/notifications/send",
-        json={"channel": "sms", "recipient": "+79991112233", "message": "Рейс задержан"},
+        json={
+            "channel": "sms",
+            "recipient": "+79991112233",
+            "message": "Рейс задержан",
+            "flight_number": "S71042",
+            "case_id": "CASE-0001",
+        },
     )
     assert ok.status_code == 200
-    assert ok.json()["status"] == "delivered"
+    body = ok.json()
+    assert body["status"] == "delivered"
+    assert body["flight_number"] == "S71042"
+    assert body["case_id"] == "CASE-0001"
 
     client.put("/api/notifications/settings", json={"simulate_unavailable": True})
     fail = client.post(
@@ -116,17 +68,30 @@ def test_dcs_push_flights_requires_airline_token() -> None:
     assert res.json()["error"]["code"] == "AIRLINE_STAFF_REQUIRED"
 
 
-def test_ui_and_swagger_served() -> None:
+def test_ui_and_swagger_protected() -> None:
     index = client.get("/")
     assert index.status_code == 200
     assert "Поставщик данных DCS" in index.text
-    assert "Шлюз SMS / push" in index.text
+    assert "SMS / Push шлюз" in index.text
+    assert "Система отеля (PMS)" not in index.text
+    assert "Служба трансфера" not in index.text
 
     assert client.get("/static/app.js").status_code == 200
-    assert client.get("/static/demo-tester.js").status_code == 200
     assert client.get("/static/dcs-tab.js").status_code == 200
     assert client.get("/static/styles.css").status_code == 200
-    assert client.get("/docs").status_code == 200
+
+    # Swagger UI, ReDoc и OpenAPI JSON требуют Basic Auth
+    for path in ("/docs", "/redoc", "/openapi.json"):
+        unauth = client.get(path)
+        assert unauth.status_code == 401
+        assert "Basic" in unauth.headers.get("www-authenticate", "")
+
+    assert client.get("/docs", auth=("swagger", "wrong")).status_code == 401
+
+    ok_docs = client.get("/docs", auth=("swagger", "skycare-docs-dev"))
+    assert ok_docs.status_code == 200
+    assert "noindex" in ok_docs.headers.get("x-robots-tag", "")
+    assert client.get("/openapi.json", auth=("swagger", "skycare-docs-dev")).status_code == 200
 
 
 def test_dcs_status_and_generator_logic(tmp_path) -> None:
@@ -153,4 +118,5 @@ def test_dcs_status_and_generator_logic(tmp_path) -> None:
     assert (tmp_path / "passengers.json").exists()
     assert (tmp_path / "flights.json").exists()
     assert (tmp_path / "check_ins.json").exists()
-    assert (tmp_path / "seed_postgres.sql").exists()
+    assert not (tmp_path / "seed_postgres.sql").exists()
+    assert "seed_sql" not in meta["files"]

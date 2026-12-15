@@ -1,5 +1,6 @@
 package ru.skycare.config;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Clock;
 import java.time.Duration;
 import org.springframework.beans.factory.ObjectProvider;
@@ -8,10 +9,12 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
 import ru.skycare.caseflow.application.CaseSettings;
+import ru.skycare.caseflow.infra.JdbcCaseAuditListener;
 import ru.skycare.dcs.application.DcsIngestSettings;
 import ru.skycare.dcs.domain.IngestRepository;
 import ru.skycare.dcs.infra.InMemoryIngestRepository;
 import ru.skycare.dcs.infra.JdbcIngestRepository;
+import ru.skycare.entitlement.application.EntitlementService;
 import ru.skycare.entitlement.domain.Rules;
 import ru.skycare.flight.domain.FlightRepository;
 import ru.skycare.flight.infra.InMemoryFlightRepository;
@@ -19,13 +22,17 @@ import ru.skycare.flight.infra.JdbcFlightRepository;
 import ru.skycare.journal.domain.JournalRepository;
 import ru.skycare.journal.infra.InMemoryJournalRepository;
 import ru.skycare.journal.infra.JdbcJournalRepository;
+import ru.skycare.notification.application.NotificationGateway;
+import ru.skycare.notification.infra.HttpNotificationGateway;
 import ru.skycare.report.domain.OperationsRepository;
 import ru.skycare.report.infra.InMemoryOperationsRepository;
 import ru.skycare.report.infra.JdbcOperationsRepository;
 
 /** Связывает настройки из файла с типами модулей: сами модули про Spring-конфигурацию ничего не знают. */
 @Configuration
-@EnableConfigurationProperties({RulesProperties.class, CaseProperties.class, DcsProperties.class})
+@EnableConfigurationProperties({
+        RulesProperties.class, CaseProperties.class, DcsProperties.class, NotificationProperties.class
+})
 public class AppConfig {
 
     /** Всё время в приложении берётся из этих часов — так сроки токенов и даты проверяются тестами. */
@@ -55,9 +62,9 @@ public class AppConfig {
      * В изолированных мок-тестах без БД автоматически используется InMemoryIngestRepository.
      */
     @Bean
-    public IngestRepository ingestRepository(ObjectProvider<JdbcTemplate> jdbcProvider) {
+    public IngestRepository ingestRepository(ObjectProvider<JdbcTemplate> jdbcProvider, FlightRepository flights) {
         JdbcTemplate jdbc = jdbcProvider.getIfAvailable();
-        return jdbc != null ? new JdbcIngestRepository(jdbc) : new InMemoryIngestRepository();
+        return jdbc != null ? new JdbcIngestRepository(jdbc) : new InMemoryIngestRepository(flights);
     }
 
     /**
@@ -80,5 +87,16 @@ public class AppConfig {
     public OperationsRepository operationsRepository(ObjectProvider<JdbcTemplate> jdbcProvider) {
         JdbcTemplate jdbc = jdbcProvider.getIfAvailable();
         return jdbc != null ? new JdbcOperationsRepository(jdbc) : new InMemoryOperationsRepository();
+    }
+
+    @Bean
+    public NotificationGateway notificationGateway(NotificationProperties p, ObjectMapper mapper) {
+        return new HttpNotificationGateway(p.notificationsUrl(), mapper);
+    }
+
+    @Bean
+    public JdbcCaseAuditListener jdbcCaseAuditListener(
+            ObjectProvider<JdbcTemplate> jdbcProvider, FlightRepository flights, EntitlementService entitlements) {
+        return new JdbcCaseAuditListener(jdbcProvider.getIfAvailable(), flights, entitlements);
     }
 }

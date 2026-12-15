@@ -14,66 +14,31 @@ import ru.skycare.common.error.ErrorCode;
 import ru.skycare.dcs.domain.DcsClient;
 import ru.skycare.dcs.domain.DcsPassenger;
 import ru.skycare.dcs.domain.IngestCheckIn;
-import ru.skycare.dcs.domain.IngestFlight;
 import ru.skycare.dcs.domain.IngestPassenger;
 import ru.skycare.dcs.domain.IngestRepository;
 import ru.skycare.dcs.domain.IngestStats;
 import ru.skycare.dcs.domain.StoredCheckIn;
-import ru.skycare.flight.domain.DelaySource;
-import ru.skycare.flight.domain.Flight;
-import ru.skycare.flight.domain.FlightRepository;
 
 /**
- * Приём и валидация входящего потока данных от поставщиков DCS (например, S7):
- * расписание рейсов и факты регистрации пассажиров (посадочные талоны).
+ * Приём и валидация входящего потока регистраций пассажиров (посадочных талонов) от поставщиков DCS.
+ * Рейсы загружаются исключительно сотрудником авиакомпании через FlightService.
  */
 @Service
 public class DcsIngestService {
     private final IngestRepository repo;
     private final DcsClient dcsClient;
-    private final FlightRepository flights;
     private final AtomicLong duplicatesRejected = new AtomicLong(0);
 
-    public DcsIngestService(IngestRepository repo, DcsClient dcsClient, FlightRepository flights) {
+    public DcsIngestService(IngestRepository repo, DcsClient dcsClient) {
         this.repo = repo;
         this.dcsClient = dcsClient;
-        this.flights = flights;
-    }
-
-    @Transactional
-    public long ingestFlight(IngestFlight flight) {
-        validateFlight(flight);
-        long id = repo.upsertFlight(flight);
-        syncCoreFlight(flight);
-        return id;
-    }
-
-    @Transactional
-    public int ingestFlightsBatch(List<IngestFlight> batch) {
-        if (batch == null || batch.isEmpty()) {
-            throw new AppException(ErrorCode.BAD_REQUEST, "Список рейсов пуст");
-        }
-        for (IngestFlight f : batch) {
-            validateFlight(f);
-        }
-        int saved = repo.upsertFlightsBatch(batch);
-        // Синхронизируем ближайшие рейсы (до 300) в оперативный FlightRepository
-        int synced = 0;
-        for (IngestFlight f : batch) {
-            if (synced >= 300) break;
-            syncCoreFlight(f);
-            synced++;
-        }
-        return saved;
     }
 
     @Transactional
     public StoredCheckIn ingestCheckIn(IngestCheckIn checkIn) {
         validateCheckIn(checkIn);
 
-        // Правило архитектуры: данные о рейсах загружает исключительно сотрудник авиакомпании.
-        // DCS не создаёт и не изменяет рейсы — только привязывает посадочный талон к уже существующему рейсу.
-        long flightId = resolveExistingFlightId(checkIn.flightNumber(), checkIn.flightDate())
+        long flightId = repo.findFlightId(checkIn.flightNumber(), checkIn.flightDate())
                 .orElseThrow(() -> new AppException(
                         ErrorCode.FLIGHT_NOT_FOUND,
                         "Рейс " + checkIn.flightNumber() + " на " + checkIn.flightDate()
@@ -101,23 +66,6 @@ public class DcsIngestService {
                 true,
                 stored.provider()));
         return stored;
-    }
-
-    private Optional<Long> resolveExistingFlightId(String flightNumber, LocalDate flightDate) {
-        Optional<Long> existing = repo.findFlightId(flightNumber, flightDate);
-        if (existing.isPresent()) {
-            return existing;
-        }
-        // В in-memory режиме (без PostgreSQL) рейсы, загруженные сотрудником авиакомпании через FlightService,
-        // лежат в FlightRepository — синхронизируем только уже существующий там рейс.
-        Optional<Flight> core = flights.findByNumberAndDate(null, flightNumber, flightDate);
-        if (core.isEmpty()) {
-            return Optional.empty();
-        }
-        Flight f = core.get();
-        return Optional.of(repo.upsertFlight(new IngestFlight(
-                f.flightNumber(), f.carrier(), f.flightDate(), f.origin(), f.destination(),
-                f.scheduledDeparture(), f.actualDeparture(), null, 180, f.status().value())));
     }
 
     public BatchSummary ingestCheckInsBatch(List<IngestCheckIn> items) {
@@ -153,28 +101,6 @@ public class DcsIngestService {
 
     public IngestStats stats() {
         return repo.stats(duplicatesRejected.get());
-    }
-
-    private void syncCoreFlight(IngestFlight f) {
-        if (flights.findByNumberAndDate(f.carrier(), f.flightNumber(), f.flightDate()).isPresent()) {
-            return;
-        }
-        String coreId = "DCS-" + f.flightNumber() + "-" + f.flightDate();
-        Flight core = new Flight(coreId, f.carrier(), f.flightNumber(), f.flightDate(),
-                f.origin(), f.destination(), f.scheduledDeparture());
-        if (f.actualDeparture() != null && !f.actualDeparture().isBefore(f.scheduledDeparture())) {
-            core.applyDelay(f.actualDeparture(), DelaySource.BOARD);
-        }
-        flights.save(core);
-    }
-
-    private static void validateFlight(IngestFlight f) {
-        Map<String, Object> errs = new LinkedHashMap<>();
-        if (f.origin() == null || !f.origin().matches("[A-Z]{3}")) errs.put("origin", "ожидается 3-буквенный код IATA");
-        if (f.destination() == null || !f.destination().matches("[A-Z]{3}")) errs.put("destination", "ожидается 3-буквенный код IATA");
-        if (f.origin() != null && f.origin().equals(f.destination())) errs.put("destination", "маршрут вылета и прилёта совпадает");
-        if (f.capacity() <= 0 || f.capacity() > 1000) errs.put("capacity", "вместимость должна быть от 1 до 1000");
-        if (!errs.isEmpty()) throw new AppException(ErrorCode.BAD_REQUEST, "Некорректные данные рейса", errs);
     }
 
     private static void validateCheckIn(IngestCheckIn c) {

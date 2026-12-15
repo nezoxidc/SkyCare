@@ -2,10 +2,9 @@
 """
 Генератор реалистичного датасета поставщика данных DCS (имитация S7 Airlines) для SkyCare:
 1. 100 000 реалистичных пассажиров (граждане РФ + иностранцы: KZ, BY, UZ, AM, KG, TR, DE, CN, AE, FR, US).
-2. Расписание рейсов: 100 рейсов/сутки на 90 дней вперёд (9 000 рейсов).
+2. Расписание рейсов: 100 рейсов/сутки на 90 дней вперёд (9 000 рейсов) — JSON для загрузки сотрудником авиакомпании через HTTP API.
 3. Факты регистрации (посадочные талоны): ~200 пассажиров на рейс на завтра и послезавтра (40 000 регистраций)
-   с валидными 60-символьными штрихкодами IATA Resolution 792 BCBP.
-4. Одноразовый SQL-скрипт seed_postgres.sql для быстрой вставки валидных данных напрямую в PostgreSQL.
+   с валидными 60-символьными штрихкодами IATA Resolution 792 BCBP — JSON для потоковой отправки в HTTP API SkyCare.
 """
 from __future__ import annotations
 
@@ -270,70 +269,6 @@ def generate_check_ins(passengers: list[dict], flights: list[dict],
     return check_ins
 
 
-def sql_str(v: str | None) -> str:
-    if v is None:
-        return "NULL"
-    return "'" + v.replace("'", "''") + "'"
-
-
-def write_sql_seed(path: Path, flights: list[dict], check_ins: list[dict], sample_limit: int = 500) -> None:
-    """Генерирует одноразовый SQL-скрипт вставки валидных данных прямо в общую PostgreSQL команды."""
-    sample_checkins = check_ins[:sample_limit]
-    used_flights = {(c["flight_number"], c["flight_date"]): c["flight"] for c in sample_checkins}
-    used_pax = {(c["passenger"]["document_type"], c["passenger"]["document_number"]): c["passenger"] for c in sample_checkins}
-    used_airports = sorted({f["origin"] for f in used_flights.values()} | {f["destination"] for f in used_flights.values()})
-
-    lines = [
-        "-- Одноразовый SQL-скрипт вставки валидных тестовых данных S7 DCS в общую PostgreSQL команды",
-        f"-- Сгенерировано: {datetime.now().isoformat(timespec='seconds')}",
-        "BEGIN;",
-        "",
-        "INSERT INTO data.airlines (name, iata_code) VALUES ('S7 Airlines', 'S7') ON CONFLICT DO NOTHING;",
-        "",
-    ]
-    for ap in used_airports:
-        lines.append(
-            f"INSERT INTO data.airports (iata_code, name, city, country) "
-            f"VALUES ({sql_str(ap)}, {sql_str('Airport ' + ap)}, {sql_str(ap)}, 'Russia') "
-            "ON CONFLICT (iata_code) DO NOTHING;"
-        )
-    lines.append("")
-    for f in used_flights.values():
-        lines.append(
-            "INSERT INTO data.flights (airline_id, flight_number, departure_airport_id, arrival_airport_id, scheduled_departure) "
-            f"SELECT a.id, {sql_str(f['flight_number'])}, dep.id, arr.id, ({sql_str(f['scheduled_departure'])}::timestamp AT TIME ZONE 'UTC') "
-            f"FROM data.airlines a, data.airports dep, data.airports arr "
-            f"WHERE TRIM(a.iata_code) = {sql_str(f['carrier'])} AND TRIM(dep.iata_code) = {sql_str(f['origin'])} AND TRIM(arr.iata_code) = {sql_str(f['destination'])} "
-            "ON CONFLICT (flight_number, scheduled_departure) DO NOTHING;"
-        )
-    lines.append("")
-    for p in used_pax.values():
-        full_name = f"{p['surname']} {p['given_name']}" + (f" {p['patronymic']}" if p.get("patronymic") else "")
-        lines.append(
-            "INSERT INTO data.passengers (full_name, external_id, surname, given_name, patronymic, birth_date, gender, citizenship, document_type, document_number, phone, email) "
-            f"VALUES ({sql_str(full_name)}, {sql_str(p['external_id'])}, {sql_str(p['surname'])}, {sql_str(p['given_name'])}, {sql_str(p['patronymic'])}, "
-            f"{sql_str(p['birth_date'])}, {sql_str(p['gender'])}, {sql_str(p['citizenship'])}, "
-            f"{sql_str(p['document_type'])}, {sql_str(p['document_number'])}, {sql_str(p['phone'])}, {sql_str(p['email'])}) "
-            "ON CONFLICT (document_type, document_number) WHERE document_type IS NOT NULL AND document_number IS NOT NULL DO NOTHING;"
-        )
-    lines.append("")
-    for c in sample_checkins:
-        p = c["passenger"]
-        f = c["flight"]
-        lines.append(
-            "INSERT INTO dictionaries.boarding_passes (passenger_id, flight_id, seat_number, scanned_at, event_id, pnr, compartment, sequence_number, barcode, dcs_provider, checked_in, checked_in_at) "
-            f"SELECT p.id, f.id, {sql_str(c['seat'])}, CURRENT_TIMESTAMP, {sql_str(c['event_id'])}, {sql_str(c['pnr'])}, {sql_str(c['compartment'])}, "
-            f"{sql_str(c['sequence_number'])}, {sql_str(c['barcode'])}, {sql_str(c['provider'])}, TRUE, ({sql_str(c['checked_in_at'])}::timestamp AT TIME ZONE 'UTC') "
-            f"FROM data.flights f, data.passengers p "
-            f"WHERE f.flight_number = {sql_str(c['flight_number'])} AND f.scheduled_departure = ({sql_str(f['scheduled_departure'])}::timestamp AT TIME ZONE 'UTC') "
-            f"AND p.document_type = {sql_str(p['document_type'])} AND p.document_number = {sql_str(p['document_number'])} "
-            "ON CONFLICT DO NOTHING;"
-        )
-    lines.append("")
-    lines.append("COMMIT;")
-    path.write_text("\n".join(lines), encoding="utf-8")
-
-
 def generate_all(
     out_dir: Path = DEFAULT_OUT,
     passengers_count: int = 100_000,
@@ -355,7 +290,6 @@ def generate_all(
     (out_dir / "passengers.json").write_text(json.dumps(passengers, ensure_ascii=False), encoding="utf-8")
     (out_dir / "flights.json").write_text(json.dumps(flights, ensure_ascii=False), encoding="utf-8")
     (out_dir / "check_ins.json").write_text(json.dumps(check_ins, ensure_ascii=False), encoding="utf-8")
-    write_sql_seed(out_dir / "seed_postgres.sql", flights, check_ins, sample_limit=500)
 
     meta = {
         "generated_at": datetime.now().isoformat(timespec="seconds"),
@@ -371,7 +305,6 @@ def generate_all(
             "passengers": str(out_dir / "passengers.json"),
             "flights": str(out_dir / "flights.json"),
             "check_ins": str(out_dir / "check_ins.json"),
-            "seed_sql": str(out_dir / "seed_postgres.sql"),
         },
     }
     (out_dir / "metadata.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")

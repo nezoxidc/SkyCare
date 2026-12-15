@@ -2,7 +2,6 @@ package ru.skycare.dcs.infra;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
@@ -13,20 +12,22 @@ import java.util.concurrent.atomic.AtomicLong;
 import ru.skycare.dcs.domain.DcsPassenger;
 import ru.skycare.dcs.domain.DcsProvider;
 import ru.skycare.dcs.domain.IngestCheckIn;
-import ru.skycare.dcs.domain.IngestFlight;
 import ru.skycare.dcs.domain.IngestPassenger;
 import ru.skycare.dcs.domain.IngestRepository;
 import ru.skycare.dcs.domain.IngestStats;
 import ru.skycare.dcs.domain.StoredCheckIn;
+import ru.skycare.flight.domain.Flight;
+import ru.skycare.flight.domain.FlightRepository;
 
 /** In-memory реализация IngestRepository для изолированных юнит- и мок-тестов без PostgreSQL. */
 public class InMemoryIngestRepository implements IngestRepository {
+    private final FlightRepository flights;
     private final AtomicLong flightSeq = new AtomicLong(1);
     private final AtomicLong passengerSeq = new AtomicLong(1);
     private final AtomicLong checkInSeq = new AtomicLong(1);
 
     private final Map<String, Long> flightKeyToId = new ConcurrentHashMap<>();
-    private final Map<Long, IngestFlight> flightsById = new ConcurrentHashMap<>();
+    private final Map<Long, Flight> flightsById = new ConcurrentHashMap<>();
     private final Map<String, Long> passengerDocToId = new ConcurrentHashMap<>();
     private final Map<Long, IngestPassenger> passengersById = new ConcurrentHashMap<>();
 
@@ -34,18 +35,8 @@ public class InMemoryIngestRepository implements IngestRepository {
     private final Map<String, Long> flightPaxIndex = new ConcurrentHashMap<>();
     private final Map<Long, StoredCheckIn> checkInsById = new ConcurrentHashMap<>();
 
-    @Override
-    public synchronized long upsertFlight(IngestFlight f) {
-        String key = norm(f.flightNumber()) + "|" + f.flightDate();
-        long id = flightKeyToId.computeIfAbsent(key, k -> flightSeq.getAndIncrement());
-        flightsById.put(id, f);
-        return id;
-    }
-
-    @Override
-    public int upsertFlightsBatch(List<IngestFlight> flights) {
-        for (IngestFlight f : flights) upsertFlight(f);
-        return flights.size();
+    public InMemoryIngestRepository(FlightRepository flights) {
+        this.flights = flights;
     }
 
     @Override
@@ -57,8 +48,13 @@ public class InMemoryIngestRepository implements IngestRepository {
     }
 
     @Override
-    public Optional<Long> findFlightId(String flightNumber, LocalDate flightDate) {
-        return Optional.ofNullable(flightKeyToId.get(norm(flightNumber) + "|" + flightDate));
+    public synchronized Optional<Long> findFlightId(String flightNumber, LocalDate flightDate) {
+        return flights.findByNumberAndDate(null, flightNumber, flightDate).map(f -> {
+            String key = norm(f.flightNumber()) + "|" + f.flightDate();
+            long id = flightKeyToId.computeIfAbsent(key, k -> flightSeq.getAndIncrement());
+            flightsById.put(id, f);
+            return id;
+        });
     }
 
     @Override
@@ -67,7 +63,7 @@ public class InMemoryIngestRepository implements IngestRepository {
         if (eventIdIndex.containsKey(c.eventId()) || flightPaxIndex.containsKey(fpKey)) {
             return Optional.empty();
         }
-        IngestFlight f = flightsById.get(flightId);
+        Flight f = flightsById.get(flightId);
         IngestPassenger p = passengersById.get(passengerId);
         long id = checkInSeq.getAndIncrement();
         LocalDateTime now = LocalDateTime.now();
@@ -125,7 +121,7 @@ public class InMemoryIngestRepository implements IngestRepository {
                 .map(StoredCheckIn::receivedAt)
                 .max(Comparator.naturalOrder())
                 .orElse(null);
-        return new IngestStats("memory", passengersById.size(), flightsById.size(), checkInsById.size(),
+        return new IngestStats("memory", passengersById.size(), flights.findAll().size(), checkInsById.size(),
                 duplicatesRejected, last);
     }
 

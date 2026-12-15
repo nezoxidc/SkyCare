@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>SkyCare — Эмуляторы внешних систем</title>
+  <title>SkyCare — Эмулятор DCS</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap">
@@ -15,78 +15,194 @@
     <div class="sidebar-brand">
       <div class="brand-row">
         <span class="brand-logo">SkyCare</span>
-        <span class="brand-tag">emulators</span>
+        <span class="brand-tag">DCS</span>
       </div>
-      <div class="brand-sub">Внешние системы · порт 8081</div>
+      <div class="brand-sub">Эмулятор поставщика данных</div>
     </div>
 
     <nav class="nav" role="tablist">
-      <div class="nav-section-title">Входящий поток в SkyCare</div>
+      <div class="nav-section-title">Основной поток</div>
       <button class="nav-btn active" data-tab="dcs" type="button">
         <span class="nav-label">
-          <span>DCS / Поток S7</span>
-          <span class="nav-sub">Регистрации → PostgreSQL</span>
+          <span>Поток DCS (S7)</span>
+          <span class="nav-sub">Регистрации пассажиров</span>
         </span>
         <span class="nav-count" id="count-dcs">0</span>
       </button>
 
-      <div class="nav-section-title">Внешние партнёры (C4 / C2)</div>
-      <button class="nav-btn" data-tab="pms" type="button">
-        <span class="nav-label">
-          <span>Система отеля (PMS)</span>
-          <span class="nav-sub">Квоты и брони · после MVP</span>
-        </span>
-        <span class="nav-count" id="count-pms">0</span>
-      </button>
-
-      <button class="nav-btn" data-tab="transfer" type="button">
-        <span class="nav-label">
-          <span>Служба трансфера</span>
-          <span class="nav-sub">Заказы и подача · план</span>
-        </span>
-        <span class="nav-count" id="count-transfer">0</span>
-      </button>
-
+      <div class="nav-section-title">Дополнительно</div>
       <button class="nav-btn" data-tab="notifications" type="button">
         <span class="nav-label">
-          <span>Шлюз SMS / push</span>
-          <span class="nav-sub">Уведомления · позже</span>
+          <span>SMS / Push шлюз</span>
+          <span class="nav-sub">Уведомления пассажирам</span>
         </span>
         <span class="nav-count" id="count-notif">0</span>
       </button>
 
-      <div class="nav-section-title">Отладка</div>
       <button class="nav-btn" data-tab="logs" type="button">
         <span class="nav-label">
-          <span>Журнал HTTP</span>
-          <span class="nav-sub">/api/logs</span>
+          <span>Журнал запросов</span>
+          <span class="nav-sub">История обменов</span>
         </span>
         <span class="nav-count" id="count-logs">0</span>
       </button>
     </nav>
-
-    <div class="sidebar-footer" id="sidebar-footer">
-      <a class="btn btn-sm" data-web-link href="http://localhost:8082/" target="_blank" rel="noopener" style="text-decoration:none; width:100%">SkyCare Web ↗</a>
-      <button class="btn btn-sm" id="btn-reset-all" type="button" style="width:100%">Сбросить демо-PMS/трансфер</button>
-      <div class="footer-links">
-        <a href="/docs" target="_blank" rel="noopener">Swagger API ↗</a>
-        <a data-swagger-link href="http://localhost:8080/swagger-ui.html" target="_blank" rel="noopener">Backend Swagger ↗</a>
-      </div>
-    </div>
   </aside>
 
   <main class="main">
-    <!-- TAB 1: SMS / PUSH GATEWAY (C4/C2) -->
+    <!-- TAB 1: DCS S7 STREAM EMULATOR (PRIMARY) -->
+    <section class="tab-panel active" id="tab-dcs">
+      <div class="topbar">
+        <div>
+          <h1 class="page-title">Поставщик данных DCS (S7 Airlines)</h1>
+          <p class="page-desc">Генерация тестовых данных и потоковая передача посадочных талонов в систему SkyCare. Расписание рейсов предварительно загружается сотрудником авиакомпании.</p>
+        </div>
+        <div class="topbar-actions">
+          <span class="badge badge-muted" id="dcs-stream-badge">Поток остановлен</span>
+        </div>
+      </div>
+
+      <!-- SUMMARY METRICS BAR -->
+      <div class="db-metrics-bar">
+        <div class="db-metric">
+          <div class="db-metric-val" id="pg-flights">—</div>
+          <div class="db-metric-lbl">Рейсов в системе</div>
+        </div>
+        <div class="db-metric">
+          <div class="db-metric-val" id="pg-passengers">—</div>
+          <div class="db-metric-lbl">Пассажиров</div>
+        </div>
+        <div class="db-metric">
+          <div class="db-metric-val" id="pg-checkins">—</div>
+          <div class="db-metric-lbl">Посадочных талонов</div>
+        </div>
+        <div class="db-metric">
+          <div class="db-metric-val" id="pg-dups">—</div>
+          <div class="db-metric-lbl">Отклонено дублей</div>
+        </div>
+      </div>
+
+      <!-- CORE WORKFLOW CONSOLE -->
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Управление потоком регистраций</h2>
+          <span id="dcs-dataset-info" style="font-size:12px; color:var(--muted)">Проверка датасета…</span>
+        </div>
+
+        <div class="workflow-list">
+          <div class="workflow-row">
+            <span class="workflow-idx">01</span>
+            <div>
+              <div class="workflow-title">
+                <span>Подготовка датасета</span>
+                <span class="badge badge-muted" id="step1-badge">Не создан</span>
+              </div>
+              <div class="workflow-desc">100 000 пассажиров (РФ и иностранные граждане), 9 000 рейсов на 90 дней и ~38 000 регистраций. Файл <code>flights.json</code> передаётся сотруднику авиакомпании для загрузки расписания.</div>
+            </div>
+            <div class="workflow-actions">
+              <button class="btn btn-navy" id="btn-dcs-gen" type="button">Сгенерировать датасет</button>
+              <a class="btn" href="/api/dcs/dataset/flights.json" download="flights.json" style="text-decoration:none">Скачать flights.json</a>
+            </div>
+          </div>
+
+          <div class="workflow-row">
+            <span class="workflow-idx">02</span>
+            <div>
+              <div class="workflow-title">
+                <span>Поток регистраций и нагрузка</span>
+                <span class="badge badge-muted" id="step3-badge">Готов</span>
+              </div>
+              <div class="workflow-desc">Потоковая отправка регистраций с заданным интервалом, одиночная проверка, тест дубля и нагрузочный прогон.</div>
+            </div>
+            <div class="workflow-actions">
+              <label class="inline-param">Интервал, с
+                <input id="dcs-interval" type="number" step="0.5" min="0.2" max="60" value="3.0">
+              </label>
+              <label class="inline-param">± с
+                <input id="dcs-jitter" type="number" step="0.5" min="0" max="15" value="1.0">
+              </label>
+              <button class="btn btn-primary" id="btn-dcs-start" type="button">Запустить поток</button>
+              <button class="btn btn-danger" id="btn-dcs-stop" type="button">Остановить</button>
+              <button class="btn" id="btn-dcs-send-one" type="button">+1 запись</button>
+              <button class="btn" id="btn-dcs-dup" type="button">Тест дубля</button>
+              <button class="btn" id="btn-dcs-load" type="button">Нагрузка (500)</button>
+            </div>
+          </div>
+        </div>
+
+        <details class="conn-bar">
+          <summary>Параметры подключения</summary>
+          <div class="form-grid" style="margin-top:10px">
+            <div class="field">
+              <label for="dcs-target">Адрес сервера SkyCare</label>
+              <input id="dcs-target" type="text" value="http://127.0.0.1:8080">
+            </div>
+            <div class="field">
+              <label for="dcs-key">Ключ доступа поставщика</label>
+              <input id="dcs-key" type="text" value="skycare-dcs-demo-key">
+            </div>
+          </div>
+        </details>
+      </div>
+
+      <!-- BOTTOM 2 COLUMNS: RECENT PASSES + MANUAL EVENT -->
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Последние принятые посадочные</h2>
+            <button class="btn btn-sm" id="btn-dcs-refresh-db" type="button">Обновить</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Рейс</th>
+                  <th>Пассажир</th>
+                  <th>PNR / Место</th>
+                  <th>Штрихкод</th>
+                </tr>
+              </thead>
+              <tbody id="dcs-recent-body">
+                <tr><td colspan="4" class="empty-state">Загрузка списка…</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Отправка произвольного события</h2>
+            <div style="display:flex; gap:6px; flex-wrap:wrap">
+              <button class="btn btn-sm" id="btn-tpl-ru" type="button">Пассажир РФ</button>
+              <button class="btn btn-sm" id="btn-tpl-de" type="button">Иностранец</button>
+              <button class="btn btn-sm" id="btn-tpl-bad" type="button">С ошибкой</button>
+            </div>
+          </div>
+          <div class="card-body">
+            <textarea id="dcs-custom-json" rows="8" class="mono json-editor" placeholder="Выберите шаблон выше или вставьте JSON регистрации…"></textarea>
+            <button class="btn btn-navy" id="btn-dcs-send-custom" type="button" style="margin-top:10px; width:100%">Отправить событие</button>
+
+            <div id="dcs-result-banner" class="result-line" style="display:none"></div>
+            <details style="margin-top:10px">
+              <summary style="cursor:pointer; font-size:12px; color:var(--muted); font-weight:600">Подробный ответ</summary>
+              <pre id="dcs-last-out" class="mono json-viewer">Ожидание отправки…</pre>
+            </details>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: SMS / PUSH GATEWAY -->
     <section class="tab-panel" id="tab-notifications">
       <div class="topbar">
         <div>
-          <h1 class="page-title">Шлюз SMS / push уведомлений</h1>
-          <p class="page-desc">Внешняя система из схем C4 / C2: приём уведомлений от SkyCare Backend для информирования пассажира о задержке и оформленных услугах.</p>
+          <h1 class="page-title">Шлюз SMS и Push-уведомлений</h1>
+          <p class="page-desc">Приём и фиксация уведомлений пассажирам о задержке рейса и оформленных услугах.</p>
         </div>
         <div class="topbar-actions">
           <label class="toggle" id="wrap-notif-unavail">
             <input type="checkbox" id="toggle-notif-unavail">
-            <span>Симулировать сбой (503)</span>
+            <span>Имитировать недоступность</span>
           </label>
         </div>
       </div>
@@ -94,8 +210,7 @@
       <div class="grid-2">
         <div class="card">
           <div class="card-header">
-            <h2 class="card-title">Тестовая отправка уведомления</h2>
-            <span class="mono" style="color:var(--muted)">POST /api/notifications/send</span>
+            <h2 class="card-title">Тестовое уведомление</h2>
           </div>
           <div class="card-body">
             <form id="form-notif" class="form-grid">
@@ -115,7 +230,7 @@
                 <input id="notif-message" type="text" value="Ваш рейс задержан. Отель и трансфер доступны в SkyCare." required>
               </div>
               <div class="field">
-                <button class="btn btn-primary" type="submit">Отправить уведомление</button>
+                <button class="btn btn-primary" type="submit">Отправить</button>
               </div>
             </form>
           </div>
@@ -123,8 +238,7 @@
 
         <div class="card">
           <div class="card-header">
-            <h2 class="card-title">Журнал доставленных уведомлений</h2>
-            <span class="mono" style="color:var(--muted)">GET /api/notifications</span>
+            <h2 class="card-title">Отправленные уведомления</h2>
           </div>
           <div class="table-wrap">
             <table>
@@ -145,92 +259,18 @@
       </div>
     </section>
 
-    <!-- TAB 2: HOTEL PMS -->
-    <section class="tab-panel" id="tab-pms">
-      <div class="topbar">
-        <div>
-          <h1 class="page-title">Эмулятор системы отеля (PMS)</h1>
-          <p class="page-desc">Имитирует PMS гостиниц-партнёров: управляет квотами, принимает запросы на бронирование и освобождает номера при отмене.</p>
-        </div>
-        <div class="topbar-actions toggles">
-          <label class="toggle" id="wrap-pms-noquota">
-            <input type="checkbox" id="toggle-pms-noquota">
-            <span>Имитировать «Нет мест» (409)</span>
-          </label>
-          <label class="toggle" id="wrap-pms-unavail">
-            <input type="checkbox" id="toggle-pms-unavail">
-            <span>Симулировать сбой (503)</span>
-          </label>
-        </div>
-      </div>
-
-      <div class="grid-2" id="pms-hotels-grid"></div>
-
-      <div class="card">
-        <div class="card-header">
-          <h2 class="card-title">Принятые бронирования</h2>
-          <span class="mono" style="color:var(--muted)">POST /api/pms/bookings</span>
-        </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Код брони</th>
-                <th>Отель / Комната</th>
-                <th>Пассажир и рейс</th>
-                <th>Статус</th>
-                <th>Ответ PMS</th>
-                <th>Действие</th>
-              </tr>
-            </thead>
-            <tbody id="pms-bookings-body"></tbody>
-          </table>
-        </div>
-      </div>
-    </section>
-
-    <!-- TAB 3: TRANSFER DISPATCH -->
-    <section class="tab-panel" id="tab-transfer">
-      <div class="topbar">
-        <div>
-          <h1 class="page-title">Эмулятор службы трансфера / агрегатора такси</h1>
-          <p class="page-desc">Принимает списки пассажиров от SkyCare, автоматически подбирает транспорт по числу человек и ведёт статусы подачи.</p>
-        </div>
-        <div class="topbar-actions toggles">
-          <label class="toggle" id="wrap-tr-noveh">
-            <input type="checkbox" id="toggle-tr-noveh">
-            <span>Нет свободных машин (409)</span>
-          </label>
-          <label class="toggle" id="wrap-tr-unavail">
-            <input type="checkbox" id="toggle-tr-unavail">
-            <span>Симулировать сбой (503)</span>
-          </label>
-        </div>
-      </div>
-
-      <div class="card">
-        <div class="card-header">
-          <h2 class="card-title">Заявки диспетчерской</h2>
-          <span class="mono" style="color:var(--muted)">POST /api/transfer/dispatch</span>
-        </div>
-        <div class="card-body" id="transfer-orders-list"></div>
-      </div>
-    </section>
-
-    <!-- TAB 4: HTTP REQUEST LOGS -->
+    <!-- TAB 3: REQUEST LOGS -->
     <section class="tab-panel" id="tab-logs">
       <div class="topbar">
         <div>
-          <h1 class="page-title">Журнал входящих HTTP-запросов</h1>
-          <p class="page-desc">В реальном времени фиксирует все обращения к эмуляторам DCS, PMS, трансфера и шлюза SMS/push.</p>
+          <h1 class="page-title">Журнал запросов</h1>
+          <p class="page-desc">История обменов эмулятора DCS и шлюза уведомлений в реальном времени.</p>
         </div>
         <div class="topbar-actions">
           <select id="log-filter" class="btn">
-            <option value="">Все системы</option>
-            <option value="dcs">DCS / Поток S7 (/api/dcs)</option>
-            <option value="pms">Отель PMS (/api/pms)</option>
-            <option value="transfer">Трансфер (/api/transfer)</option>
-            <option value="notifications">Шлюз SMS / push (/api/notifications)</option>
+            <option value="">Все модули</option>
+            <option value="dcs">Поток DCS</option>
+            <option value="notifications">SMS / Push шлюз</option>
           </select>
           <button class="btn btn-danger" id="btn-clear-logs" type="button">Очистить журнал</button>
         </div>
@@ -240,163 +280,6 @@
         <div id="logs-list"></div>
       </div>
     </section>
-
-    <!-- TAB 5: DCS S7 STREAM EMULATOR (DEFAULT TAB) -->
-    <section class="tab-panel active" id="tab-dcs">
-      <div class="topbar">
-        <div>
-          <h1 class="page-title">Поставщик данных DCS (S7 Airlines)</h1>
-          <p class="page-desc">Имитация системы регистрации авиакомпании: передача посадочных талонов (регистраций пассажиров) в SkyCare Backend. Расписание рейсов загружает исключительно сотрудник авиакомпании в веб-кабинете.</p>
-        </div>
-        <div class="topbar-actions">
-          <span class="badge badge-muted" id="dcs-backend-badge">Проверка связи с БД…</span>
-          <span class="badge badge-muted" id="dcs-stream-badge">Поток остановлен</span>
-        </div>
-      </div>
-
-      <!-- LIVE POSTGRESQL METRICS BAR -->
-      <div class="db-metrics-bar">
-        <div class="db-metric">
-          <div class="db-metric-val" id="pg-flights">—</div>
-          <div class="db-metric-lbl">Рейсов (data.flights)</div>
-        </div>
-        <div class="db-metric">
-          <div class="db-metric-val" id="pg-passengers">—</div>
-          <div class="db-metric-lbl">Пассажиров (data.passengers)</div>
-        </div>
-        <div class="db-metric">
-          <div class="db-metric-val" id="pg-checkins">—</div>
-          <div class="db-metric-lbl">Посадочных (dictionaries)</div>
-        </div>
-        <div class="db-metric">
-          <div class="db-metric-val" id="pg-dups">—</div>
-          <div class="db-metric-lbl">Отклонено дублей (409)</div>
-        </div>
-      </div>
-
-      <!-- UNIFIED OPERATIONS CONSOLE -->
-      <div class="card">
-        <div class="card-header">
-          <h2 class="card-title">Управление потоком S7 DCS</h2>
-          <span id="dcs-dataset-info" class="mono" style="font-size:11.5px; color:var(--muted)">Загрузка статуса…</span>
-        </div>
-
-        <div class="workflow-list">
-          <div class="workflow-row">
-            <span class="workflow-idx">01</span>
-            <div>
-              <div class="workflow-title">
-                <span>Генерация датасета</span>
-                <span class="badge badge-muted" id="step1-badge">Не создан</span>
-              </div>
-              <div class="workflow-desc">100 000 пассажиров (РФ + иностранцы), 9 000 рейсов на 90 дней и ~38 000 регистраций.</div>
-            </div>
-            <div class="workflow-actions">
-              <button class="btn btn-navy" id="btn-dcs-gen" type="button">Сгенерировать (100к)</button>
-            </div>
-          </div>
-
-          <div class="workflow-row">
-            <span class="workflow-idx">02</span>
-            <div>
-              <div class="workflow-title">
-                <span>Загрузка рейсов сотрудником авиакомпании</span>
-                <span class="badge badge-muted" id="step2-badge">Ожидает</span>
-              </div>
-              <div class="workflow-desc">По архитектуре SkyCare (C4/C2) рейсы заливает <strong>только сотрудник авиакомпании</strong> (<code>airline</code>). Скачайте <code>flights.json</code> или откройте кабинет авиакомпании и подтяните его оттуда.</div>
-            </div>
-            <div class="workflow-actions">
-              <a class="btn" href="/api/dcs/dataset/flights.json" download="flights.json" style="text-decoration:none">Скачать flights.json</a>
-              <a class="btn btn-navy" data-web-link href="http://localhost:8082/" target="_blank" rel="noopener" style="text-decoration:none">Кабинет авиакомпании ↗</a>
-            </div>
-          </div>
-
-          <div class="workflow-row">
-            <span class="workflow-idx">03</span>
-            <div>
-              <div class="workflow-title">
-                <span>Поток регистраций и нагрузка</span>
-                <span class="badge badge-muted" id="step3-badge">Готов</span>
-              </div>
-              <div class="workflow-desc">Потоковая отправка по 1 записи с интервалом или пакетный нагрузочный прогон.</div>
-            </div>
-            <div class="workflow-actions">
-              <label class="inline-param">Интервал, с
-                <input id="dcs-interval" type="number" step="0.5" min="0.2" max="60" value="3.0">
-              </label>
-              <label class="inline-param">± с
-                <input id="dcs-jitter" type="number" step="0.5" min="0" max="15" value="1.0">
-              </label>
-              <button class="btn btn-primary" id="btn-dcs-start" type="button">Запустить поток</button>
-              <button class="btn btn-danger" id="btn-dcs-stop" type="button">Остановить</button>
-              <button class="btn" id="btn-dcs-send-one" type="button">+1 запись</button>
-              <button class="btn" id="btn-dcs-dup" type="button">Дубль (409)</button>
-              <button class="btn" id="btn-dcs-load" type="button">Нагрузка 500</button>
-            </div>
-          </div>
-        </div>
-
-        <details class="conn-bar">
-          <summary>Подключение к SkyCare Backend (<span class="mono" id="dcs-target-preview">http://backend:8080</span>)</summary>
-          <div class="form-grid" style="margin-top:10px">
-            <div class="field">
-              <label for="dcs-target">URL бэкенда SkyCare</label>
-              <input id="dcs-target" type="text" value="http://127.0.0.1:8080">
-            </div>
-            <div class="field">
-              <label for="dcs-key">X-Api-Key</label>
-              <input id="dcs-key" type="text" value="skycare-dcs-demo-key">
-            </div>
-          </div>
-        </details>
-      </div>
-
-      <!-- BOTTOM 2 COLUMNS: LIVE DB TABLE + MANUAL JSON -->
-      <div class="grid-2">
-        <div class="card">
-          <div class="card-header">
-            <h2 class="card-title">Последние записи в PostgreSQL</h2>
-            <button class="btn btn-sm" id="btn-dcs-refresh-db" type="button">Обновить</button>
-          </div>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Рейс</th>
-                  <th>Пассажир</th>
-                  <th>PNR / Место</th>
-                  <th>Посадочный</th>
-                </tr>
-              </thead>
-              <tbody id="dcs-recent-body">
-                <tr><td colspan="4" style="text-align:center; color:var(--muted); padding:20px">Загрузка данных из PostgreSQL…</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        <div class="card">
-          <div class="card-header">
-            <h2 class="card-title">Ручная отправка JSON</h2>
-            <div style="display:flex; gap:6px; flex-wrap:wrap">
-              <button class="btn btn-sm" id="btn-tpl-ru" type="button">РФ (200)</button>
-              <button class="btn btn-sm" id="btn-tpl-de" type="button">DE (200)</button>
-              <button class="btn btn-sm" id="btn-tpl-bad" type="button">Невалидный (400)</button>
-            </div>
-          </div>
-          <div class="card-body">
-            <textarea id="dcs-custom-json" rows="8" class="mono json-editor" placeholder="Выберите шаблон выше или вставьте свой JSON регистрации…"></textarea>
-            <button class="btn btn-navy" id="btn-dcs-send-custom" type="button" style="margin-top:10px; width:100%">Отправить JSON в SkyCare</button>
-
-            <div id="dcs-result-banner" class="result-line" style="display:none"></div>
-            <details style="margin-top:10px" open>
-              <summary style="cursor:pointer; font-size:12px; color:var(--muted); font-weight:600">Ответ сервера (JSON)</summary>
-              <pre id="dcs-last-out" class="mono json-viewer">Ожидание отправки…</pre>
-            </details>
-          </div>
-        </div>
-      </div>
-    </section>
   </main>
 </div>
 
@@ -404,7 +287,5 @@
 
 <script src="/static/app.js"></script>
 <script src="/static/dcs-tab.js"></script>
-<!-- Опциональный тестовый клиент для ручной проверки API. Чтобы убрать, удалите эту строку и файл static/demo-tester.js -->
-<script src="/static/demo-tester.js"></script>
 </body>
 </html>

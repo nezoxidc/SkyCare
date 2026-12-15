@@ -33,4 +33,4 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_boarding_passes_event_id
     WHERE event_id IS NOT NULL;
 
 CREATE INDEX IF NOT EXISTS idx_boarding_passes_flight_pnr ON dictionaries.boarding_passes (flight_id, pnr);
-CREATE INDEX IF NOT EXISTS idx_flights_number_dep ON data.flights (flight_number, scheduled_departure);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_flights_number_dep ON data.flights (flight_number, scheduled_departure);

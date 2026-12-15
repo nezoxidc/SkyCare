@@ -75,6 +75,13 @@ public class DemoDataLoader implements CommandLineRunner {
 
         hotels.save(new Hotel("HT-01", "Аэро Плаза", "Шоссейная ул., 2", 1.2, "+7 812 000-00-00"));
         quotas.updateTotal("HT-01", d, 5);
+        LocalDate today = LocalDate.now();
+        for (int offset = -1; offset <= 30; offset++) {
+            LocalDate day = today.plusDays(offset);
+            if (!day.equals(d)) {
+                quotas.updateTotal("HT-01", day, 50);
+            }
+        }
 
         // Роли персонала в приложении (по схемам C4/C2): только сотрудник авиакомпании и администратор (+ служебные terminal / s7dcs).
         // Пароль у всех демо-пользователей: demo

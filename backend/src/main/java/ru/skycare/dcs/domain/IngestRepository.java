@@ -7,10 +7,6 @@ import java.util.Optional;
 /** Репозиторий для сохранения и чтения данных, поступающих из DCS (PostgreSQL в рантайме, in-memory в юнит-тестах). */
 public interface IngestRepository {
 
-    long upsertFlight(IngestFlight flight);
-
-    int upsertFlightsBatch(List<IngestFlight> flights);
-
     long upsertPassenger(IngestPassenger passenger);
 
     Optional<Long> findFlightId(String flightNumber, LocalDate flightDate);

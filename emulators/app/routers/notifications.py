@@ -8,12 +8,12 @@ from pydantic import BaseModel, Field
 
 from app.store import DomainError
 
-router = APIRouter(prefix="/api/notifications", tags=["4. Шлюз SMS / push (C4/C2)"])
+router = APIRouter(prefix="/api/notifications", tags=["Шлюз SMS / push"])
 
 
 class SendNotificationRequest(BaseModel):
     channel: Literal["sms", "push"] = "sms"
-    recipient: str = Field(..., min_length=3, examples=["+79991234567"])
+    recipient: str = Field(..., min_length=1, examples=["+79991234567"])
     message: str = Field(..., min_length=1, examples=["Ваш рейс S71042 задержан. Оформите отель и трансфер в SkyCare."])
     flight_number: str | None = None
     case_id: str | None = None

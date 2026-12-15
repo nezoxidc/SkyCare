@@ -44,10 +44,7 @@ import ru.skycare.journal.application.JournalListener;
 import ru.skycare.journal.application.JournalService;
 import ru.skycare.journal.infra.InMemoryJournalRepository;
 import ru.skycare.partner.baggage.application.BaggageProvisioner;
-import ru.skycare.partner.hotel.application.HotelBookingService;
 import ru.skycare.partner.hotel.application.HotelProvisioner;
-import ru.skycare.partner.hotel.application.HotelQuotaService;
-import ru.skycare.partner.hotel.domain.HotelEvents;
 import ru.skycare.partner.hotel.infra.InMemoryHotelRepository;
 import ru.skycare.partner.hotel.infra.InMemoryQuotaRepository;
 import ru.skycare.partner.transfer.application.TransferProvisioner;
@@ -69,7 +66,7 @@ public final class TestApp {
     public final InMemoryQuotaRepository quotas = new InMemoryQuotaRepository();
     public final InMemoryHotelRepository hotels = new InMemoryHotelRepository();
     public final InMemoryDcsClient dcs = new InMemoryDcsClient();
-    public final InMemoryIngestRepository ingestRepo = new InMemoryIngestRepository();
+    public final InMemoryIngestRepository ingestRepo = new InMemoryIngestRepository(flights);
 
     public final AuthService auth;
     public final AccessControl access;
@@ -82,8 +79,6 @@ public final class TestApp {
     public final ServiceOrderService lifecycle;
     public final VerifyService verifier;
     public final FlightService flightService;
-    public final HotelQuotaService quotaService;
-    public final HotelBookingService bookings;
     public final JournalService journal;
     public final ReportService reports;
     public final CaseFlightCounter counter;
@@ -97,7 +92,7 @@ public final class TestApp {
         auth = new AuthService(users, tokens);
         access = new AccessControl(tokens);
         dcsService = new DcsService(dcs, ingestRepo);
-        ingestService = new DcsIngestService(ingestRepo, dcs, flights);
+        ingestService = new DcsIngestService(ingestRepo, dcs);
 
         EntitlementService entitlements = new EntitlementService(RULES, List.of(new HotelEntitlementPolicy(RULES),
                 new TransferEntitlementPolicy(RULES), new BaggageEntitlementPolicy(RULES)));
@@ -115,8 +110,6 @@ public final class TestApp {
         ordering = new OrderingService(lookup, issuer, lifecycle, orders, entitlements, query);
         verifier = new VerifyService(passes, flights, cases, orders, entitlements, events);
         flightService = new FlightService(flights, events);
-        quotaService = new HotelQuotaService(hotels, quotas, events);
-        bookings = new HotelBookingService(hotels, orders, lookup);
         journal = new JournalService(new InMemoryJournalRepository(), ids, clock);
         reports = new ReportService(flights, cases, orders);
         counter = new CaseFlightCounter(cases);
@@ -133,7 +126,6 @@ public final class TestApp {
         events.on(FlightEvents.FlightDelayUpdated.class, jl::on);
         events.on(FlightEvents.FlightUploaded.class, jl::on);
         events.on(FlightEvents.FlightsImported.class, jl::on);
-        events.on(HotelEvents.QuotaUpdated.class, jl::on);
         DelayRecalculationService recalculation = new DelayRecalculationService(lookup, cases, orders, entitlements,
                 lifecycle);
         events.on(FlightEvents.FlightDelayUpdated.class, recalculation::onDelayUpdated);
