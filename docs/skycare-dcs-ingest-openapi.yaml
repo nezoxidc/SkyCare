@@ -1,0 +1,665 @@
+openapi: 3.0.3
+
+info:
+  title: SkyCare DCS Ingest API (приём рейсов и регистраций пассажиров)
+  version: 0.3.0
+  description: |-
+    Спецификация API приёма расписания рейсов и потока фактов регистрации пассажиров (посадочных талонов)
+    от внешних поставщиков DCS (имитация S7 Airlines / Astra DCS / Leonardo) в SkyCare Backend (PostgreSQL).
+
+    Все поля передаются в `snake_case`, даты — `YYYY-MM-DD`, дата-время — ISO-8601 без зоны (`YYYY-MM-DDTHH:mm:ss`).
+    Авторизация: заголовок `X-Api-Key` либо `Authorization: Bearer <token>` (роли `dcs_provider`, `airline_staff`, `admin`).
+
+servers:
+  - url: http://localhost:8080
+    description: Локальный стенд MVP (Spring Boot 3 + PostgreSQL 16)
+
+tags:
+  - name: Приём расписания
+    description: Загрузка и обновление рейсов авиакомпании в таблице dcs_flights
+  - name: Приём регистраций
+    description: Приём фактов регистрации (посадочных талонов) в таблицы passengers и check_ins
+  - name: Мониторинг и манифест
+    description: Проверка объёма данных в БД и просмотр зарегистрированных пассажиров рейса
+
+security:
+  - DcsApiKey: []
+  - BearerAuth: []
+
+paths:
+  /api/v1/integrations/dcs/flights:
+    post:
+      tags:
+        - Приём расписания
+      summary: Принять один рейс из расписания DCS
+      description: |-
+        Выполняет идемпотентный UPSERT рейса в таблицу `dcs_flights` по натуральному ключу `(flight_number, flight_date)`.
+      operationId: ingestFlight
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IngestFlightRequest'
+            examples:
+              Плановый рейс S7 Москва — Новосибирск:
+                value:
+                  flight_number: 'S71001'
+                  carrier: 'S7'
+                  flight_date: '2026-12-08'
+                  origin: 'DME'
+                  destination: 'OVB'
+                  scheduled_departure: '2026-12-08T09:15:00'
+                  actual_departure: null
+                  aircraft_type: 'A320neo'
+                  capacity: 180
+                  status: 'scheduled'
+      responses:
+        '200':
+          description: Рейс принят и сохранён в БД
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: accepted
+                  flight_id:
+                    type: integer
+                    format: int64
+                    example: 101
+                  flight_number:
+                    type: string
+                    example: S71001
+                  flight_date:
+                    type: string
+                    format: date
+                    example: '2026-12-08'
+                required: [status, flight_id, flight_number, flight_date]
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/integrations/dcs/flights/batch:
+    post:
+      tags:
+        - Приём расписания
+      summary: Пакетный приём расписания рейсов (до нескольких тысяч рейсов)
+      description: |-
+        Принимает массив рейсов (например, расписание 100 рейсов/сутки на 3 месяца вперёд)
+        и сохраняет их в `dcs_flights` пакетным `INSERT ... ON CONFLICT DO UPDATE`.
+      operationId: ingestFlightsBatch
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                flights:
+                  type: array
+                  minItems: 1
+                  items:
+                    $ref: '#/components/schemas/IngestFlightRequest'
+              required: [flights]
+            examples:
+              Пакет из двух рейсов S7:
+                value:
+                  flights:
+                    - flight_number: 'S71001'
+                      carrier: 'S7'
+                      flight_date: '2026-12-08'
+                      origin: 'DME'
+                      destination: 'OVB'
+                      scheduled_departure: '2026-12-08T09:15:00'
+                      aircraft_type: 'A320neo'
+                      capacity: 180
+                      status: 'scheduled'
+                    - flight_number: 'S71002'
+                      carrier: 'S7'
+                      flight_date: '2026-12-08'
+                      origin: 'OVB'
+                      destination: 'IST'
+                      scheduled_departure: '2026-12-08T14:40:00'
+                      aircraft_type: 'A321neo'
+                      capacity: 204
+                      status: 'scheduled'
+      responses:
+        '200':
+          description: Пакет рейсов сохранён
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: accepted
+                  saved_count:
+                    type: integer
+                    example: 2
+                required: [status, saved_count]
+        '400':
+          $ref: '#/components/responses/BadRequest'
+
+  /api/v1/integrations/dcs/check-ins:
+    get:
+      tags:
+        - Мониторинг и манифест
+      summary: Последние принятые регистрации из БД
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 25
+            minimum: 1
+            maximum: 200
+      responses:
+        '200':
+          description: Список последних регистраций
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/StoredCheckInResponse'
+    post:
+      tags:
+        - Приём регистраций
+      summary: Принять событие регистрации пассажира (посадочный талон)
+      description: |-
+        Основной потоковый метод для поставщика DCS (расчётная нагрузка ~20 000 регистраций/сутки,
+        интервал отправки эмулятором ~3–4,3 сек).
+
+        Выполняет:
+        1. Валидацию структуры JSON, даты рождения, пола, гражданства, формата штрихкода IATA BCBP.
+        2. UPSERT пассажира в таблицу `passengers` по ключу `(document_type, document_number)`.
+        3. Поиск (или UPSERT, если передан блок `flight`) рейса в `dcs_flights`.
+        4. Атомарную вставку в `check_ins` с защитой от дублей по `event_id` и паре `(flight_id, passenger_id)`.
+      operationId: ingestCheckIn
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IngestCheckInRequest'
+            examples:
+              Гражданин РФ (внутренний рейс DME -> OVB):
+                value:
+                  event_id: 'S7-EVT-20261208-0000001'
+                  flight_number: 'S71001'
+                  flight_date: '2026-12-08'
+                  flight:
+                    flight_number: 'S71001'
+                    carrier: 'S7'
+                    flight_date: '2026-12-08'
+                    origin: 'DME'
+                    destination: 'OVB'
+                    scheduled_departure: '2026-12-08T09:15:00'
+                    aircraft_type: 'A320neo'
+                    capacity: 180
+                    status: 'scheduled'
+                  passenger:
+                    external_id: 'PAX-000001'
+                    surname: 'IVANOV'
+                    given_name: 'ALEKSANDR'
+                    patronymic: 'SERGEEVICH'
+                    birth_date: '1988-07-19'
+                    gender: 'M'
+                    citizenship: 'RU'
+                    document_type: 'RU_PASSPORT'
+                    document_number: '4512678901'
+                    phone: '+79161234567'
+                    email: 'a.ivanov@mail.skycare.test'
+                  pnr: 'K7M9P2'
+                  seat: '12A'
+                  compartment: 'Y'
+                  sequence_number: '0042'
+                  barcode: 'M1IVANOV/ALEKSANDR    EK7M9P2 DMEOVBS7 1001 342Y012A0042 000'
+                  provider: 's7_dcs'
+                  checked_in_at: '2026-12-07T18:20:00'
+              Иностранный гражданин (гражданство DE, загранпаспорт):
+                value:
+                  event_id: 'S7-EVT-20261208-0000002'
+                  flight_number: 'S71002'
+                  flight_date: '2026-12-08'
+                  flight:
+                    flight_number: 'S71002'
+                    carrier: 'S7'
+                    flight_date: '2026-12-08'
+                    origin: 'DME'
+                    destination: 'IST'
+                    scheduled_departure: '2026-12-08T14:40:00'
+                    aircraft_type: 'A321neo'
+                    capacity: 204
+                    status: 'scheduled'
+                  passenger:
+                    external_id: 'PAX-000002'
+                    surname: 'MULLER'
+                    given_name: 'HANNAH'
+                    patronymic: null
+                    birth_date: '1995-03-11'
+                    gender: 'F'
+                    citizenship: 'DE'
+                    document_type: 'FOREIGN_PASSPORT'
+                    document_number: 'DE10000002'
+                    phone: '+491512345678'
+                    email: 'hannah.muller@mail.skycare.test'
+                  pnr: 'Q4W8R5'
+                  seat: '07F'
+                  compartment: 'Y'
+                  sequence_number: '0019'
+                  barcode: 'M1MULLER/HANNAH       EQ4W8R5 DMEISTS7 1002 342Y007F0019 000'
+                  provider: 's7_dcs'
+                  checked_in_at: '2026-12-07T19:05:00'
+              Запрос с ошибочными данными (будущая дата рождения -> 400):
+                value:
+                  event_id: 'S7-EVT-BAD-001'
+                  flight_number: 'S71001'
+                  flight_date: '2026-12-08'
+                  passenger:
+                    surname: 'KALOSHIN'
+                    given_name: 'MIKHAIL'
+                    birth_date: '3001-12-17'
+                    gender: 'M'
+                    citizenship: 'RU'
+                    document_type: 'RU_PASSPORT'
+                    document_number: '4545123876'
+                  pnr: 'ERR123'
+                  seat: '10C'
+                  barcode: 'M1KALOSHIN/MIKHAIL    EERR123 DMEOVBS7 1001 342Y010C0001 000'
+      responses:
+        '200':
+          description: Регистрация принята и записана в PostgreSQL
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StoredCheckInResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: Рейс не найден в расписании (когда не передан блок flight)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Дубль регистрации (повторный event_id или пассажир уже зарегистрирован на этот рейс)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Дубль события:
+                  value:
+                    error:
+                      code: DUPLICATE_CHECK_IN
+                      message: 'Регистрация уже принята ранее (event_id=S7-EVT-20261208-0000001)'
+                      details:
+                        event_id: 'S7-EVT-20261208-0000001'
+                        flight_number: 'S71001'
+                        pnr: 'K7M9P2'
+
+  /api/v1/integrations/dcs/check-ins/batch:
+    post:
+      tags:
+        - Приём регистраций
+      summary: Пакетный приём регистраций
+      description: Принимает массив событий регистрации, разделяя принятые, дубли и ошибки валидации.
+      operationId: ingestCheckInsBatch
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                check_ins:
+                  type: array
+                  minItems: 1
+                  items:
+                    $ref: '#/components/schemas/IngestCheckInRequest'
+              required: [check_ins]
+      responses:
+        '200':
+          description: Итоги обработки пакета
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BatchSummaryResponse'
+
+  /api/v1/integrations/dcs/stats:
+    get:
+      tags:
+        - Мониторинг и манифест
+      summary: Статистика принятых данных в PostgreSQL
+      description: Возвращает число записей в таблицах `passengers`, `dcs_flights`, `check_ins` и счётчик отклонённых дублей.
+      security: []
+      operationId: getIngestStats
+      responses:
+        '200':
+          description: Актуальная статистика БД
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IngestStatsResponse'
+
+  /api/v1/dcs/flights/{flightNumber}/manifest:
+    get:
+      tags:
+        - Мониторинг и манифест
+      summary: Манифест зарегистрированных пассажиров на рейс
+      parameters:
+        - name: flightNumber
+          in: path
+          required: true
+          schema:
+            type: string
+            example: S71001
+        - name: date
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+            example: '2026-12-08'
+      responses:
+        '200':
+          description: Зарегистрированные пассажиры рейса
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/DcsPassengerResponse'
+
+components:
+  securitySchemes:
+    DcsApiKey:
+      type: apiKey
+      in: header
+      name: X-Api-Key
+      description: Ключ поставщика данных DCS (демо: skycare-dcs-demo-key)
+    BearerAuth:
+      type: http
+      scheme: bearer
+      description: Токен пользователя с ролью dcs_provider, airline_staff или admin
+
+  responses:
+    BadRequest:
+      description: Ошибка валидации входного JSON
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Unauthorized:
+      description: Неверный или отсутствующий X-Api-Key / Bearer-токен
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+  schemas:
+    IngestFlightRequest:
+      type: object
+      required: [flight_number, carrier, flight_date, origin, destination, scheduled_departure]
+      properties:
+        flight_number:
+          type: string
+          description: Номер рейса с кодом перевозчика (например, S71001)
+          example: S71001
+        carrier:
+          type: string
+          description: Код авиакомпании IATA
+          example: S7
+        flight_date:
+          type: string
+          format: date
+          example: '2026-12-08'
+        origin:
+          type: string
+          pattern: '^[A-Z]{3}$'
+          description: Код аэропорта вылета (IATA)
+          example: DME
+        destination:
+          type: string
+          pattern: '^[A-Z]{3}$'
+          description: Код аэропорта прилёта (IATA)
+          example: OVB
+        scheduled_departure:
+          type: string
+          format: date-time
+          example: '2026-12-08T09:15:00'
+        actual_departure:
+          type: string
+          format: date-time
+          nullable: true
+        aircraft_type:
+          type: string
+          nullable: true
+          example: A320neo
+        capacity:
+          type: integer
+          minimum: 1
+          maximum: 1000
+          default: 200
+        status:
+          type: string
+          enum: [scheduled, delayed, departed, cancelled]
+          default: scheduled
+
+    IngestPassengerRequest:
+      type: object
+      required: [surname, given_name, birth_date, gender, citizenship, document_type, document_number]
+      properties:
+        external_id:
+          type: string
+          nullable: true
+          example: PAX-000001
+        surname:
+          type: string
+          example: IVANOV
+        given_name:
+          type: string
+          example: ALEKSANDR
+        patronymic:
+          type: string
+          nullable: true
+          example: SERGEEVICH
+        birth_date:
+          type: string
+          format: date
+          example: '1988-07-19'
+        gender:
+          type: string
+          enum: [M, F]
+        citizenship:
+          type: string
+          description: Код гражданства ISO-3166 (RU, KZ, BY, UZ, DE, TR, CN, AE и др.)
+          example: RU
+        document_type:
+          type: string
+          enum: [RU_PASSPORT, INTL_PASSPORT, FOREIGN_PASSPORT, BIRTH_CERT]
+        document_number:
+          type: string
+          example: '4512678901'
+        phone:
+          type: string
+          nullable: true
+        email:
+          type: string
+          nullable: true
+
+    IngestCheckInRequest:
+      type: object
+      required: [event_id, flight_number, flight_date, passenger, pnr, seat, barcode]
+      properties:
+        event_id:
+          type: string
+          description: Уникальный идентификатор события регистрации (ключ идемпотентности)
+          example: S7-EVT-20261208-0000001
+        flight_number:
+          type: string
+          example: S71001
+        flight_date:
+          type: string
+          format: date
+          example: '2026-12-08'
+        flight:
+          $ref: '#/components/schemas/IngestFlightRequest'
+        passenger:
+          $ref: '#/components/schemas/IngestPassengerRequest'
+        pnr:
+          type: string
+          example: K7M9P2
+        seat:
+          type: string
+          example: 12A
+        compartment:
+          type: string
+          default: Y
+        sequence_number:
+          type: string
+          default: '0001'
+        barcode:
+          type: string
+          description: 60-символьная строка штрихкода посадочного талона IATA Res. 792
+        provider:
+          type: string
+          enum: [s7_dcs, astra_dcs, leonardo, sirena, amadeus_altea]
+          default: s7_dcs
+        checked_in_at:
+          type: string
+          format: date-time
+
+    StoredCheckInResponse:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        event_id:
+          type: string
+        flight_id:
+          type: integer
+          format: int64
+        passenger_id:
+          type: integer
+          format: int64
+        flight_number:
+          type: string
+        flight_date:
+          type: string
+          format: date
+        origin:
+          type: string
+        destination:
+          type: string
+        surname:
+          type: string
+        given_name:
+          type: string
+        citizenship:
+          type: string
+        document_type:
+          type: string
+        document_number:
+          type: string
+        pnr:
+          type: string
+        seat:
+          type: string
+        compartment:
+          type: string
+        barcode:
+          type: string
+        provider:
+          type: string
+        checked_in_at:
+          type: string
+          format: date-time
+        received_at:
+          type: string
+          format: date-time
+
+    BatchSummaryResponse:
+      type: object
+      properties:
+        total:
+          type: integer
+        accepted:
+          type: integer
+        duplicates:
+          type: integer
+        failed:
+          type: integer
+        errors:
+          type: array
+          items:
+            type: object
+
+    IngestStatsResponse:
+      type: object
+      properties:
+        storage_mode:
+          type: string
+          example: postgresql
+        passengers_count:
+          type: integer
+          format: int64
+        flights_count:
+          type: integer
+          format: int64
+        check_ins_count:
+          type: integer
+          format: int64
+        duplicates_rejected:
+          type: integer
+          format: int64
+        last_received_at:
+          type: string
+          format: date-time
+          nullable: true
+
+    DcsPassengerResponse:
+      type: object
+      properties:
+        flight_number:
+          type: string
+        flight_date:
+          type: string
+          format: date
+        surname:
+          type: string
+        given_name:
+          type: string
+        pnr:
+          type: string
+        seat:
+          type: string
+        checked_in:
+          type: boolean
+        provider:
+          type: string
+
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, details]
+          properties:
+            code:
+              type: string
+              example: DUPLICATE_CHECK_IN
+            message:
+              type: string
+            details:
+              type: object
+              additionalProperties: true
