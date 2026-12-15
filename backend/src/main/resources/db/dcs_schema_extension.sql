@@ -24,6 +24,7 @@ ALTER TABLE dictionaries.boarding_passes ADD COLUMN IF NOT EXISTS pnr VARCHAR(16
 ALTER TABLE dictionaries.boarding_passes ADD COLUMN IF NOT EXISTS compartment VARCHAR(4);
 ALTER TABLE dictionaries.boarding_passes ADD COLUMN IF NOT EXISTS sequence_number VARCHAR(16);
 ALTER TABLE dictionaries.boarding_passes ADD COLUMN IF NOT EXISTS barcode VARCHAR(128);
+ALTER TABLE dictionaries.boarding_passes ADD COLUMN IF NOT EXISTS passenger_phone VARCHAR(40);
 ALTER TABLE dictionaries.boarding_passes ADD COLUMN IF NOT EXISTS dcs_provider VARCHAR(32);
 ALTER TABLE dictionaries.boarding_passes ADD COLUMN IF NOT EXISTS checked_in BOOLEAN DEFAULT TRUE;
 ALTER TABLE dictionaries.boarding_passes ADD COLUMN IF NOT EXISTS checked_in_at TIMESTAMPTZ;

@@ -6,6 +6,7 @@ import ru.skycare.boardingpass.domain.BoardingPass;
 import ru.skycare.common.error.AppException;
 import ru.skycare.common.error.ErrorCode;
 import ru.skycare.dcs.application.DcsService;
+import ru.skycare.dcs.domain.DcsPassenger;
 import ru.skycare.flight.domain.Flight;
 import ru.skycare.flight.domain.FlightRepository;
 
@@ -35,7 +36,10 @@ public class ScanService {
         Flight flight = flights.findByNumberAndDate(pass.carrier(), pass.flightNumber(), pass.flightDate())
                 .orElseThrow(() -> new AppException(ErrorCode.FLIGHT_NOT_FOUND, "Рейс " + pass.flightNumber()
                         + " на " + pass.flightDate() + " не найден в системе"));
-        dcs.verifyCheckedIn(pass.flightNumber(), pass.flightDate(), pass.surname(), pass.pnr());
-        return query.details(registry.openOrRenew(flight, pass));
+        DcsPassenger dcsPax = dcs.verifyCheckedIn(pass.flightNumber(), pass.flightDate(), pass.surname(), pass.pnr());
+        BoardingPass enriched = (pass.phone() != null && !pass.phone().isBlank())
+                ? pass
+                : pass.withPhone(dcsPax.phone());
+        return query.details(registry.openOrRenew(flight, enriched));
     }
 }

@@ -77,7 +77,7 @@
                 </td>
                 <td>
                   <strong>${esc(r.surname)} ${esc(r.given_name)}</strong>
-                  <div style="font-size:11px; color:var(--muted)">${esc(r.citizenship)} · ${esc(r.document_type)}</div>
+                  <div style="font-size:11px; color:var(--muted)">${esc(r.citizenship)} · ${esc(r.document_type)}${r.phone ? ' · ' + esc(r.phone) : ''}</div>
                 </td>
                 <td class="mono">${esc(r.pnr)} / ${esc(r.seat)}</td>
                 <td>
@@ -176,7 +176,7 @@
         seat: '12A',
         compartment: 'Y',
         sequence_number: '0042',
-        barcode: `M1SMIRNOV/ARTEM       ER${tag.slice(1, 6)} DMEOVBS7 1001 343Y012A0042 000`,
+        barcode: `M1SMIRNOV/ARTEM       ER${tag.slice(1, 6)} DMEOVBS7 1001 343Y012A0042 000 TEL:+79161234567`,
         provider: 's7_dcs'
       };
     }
@@ -213,7 +213,7 @@
         seat: '8F',
         compartment: 'Y',
         sequence_number: '0019',
-        barcode: `M1MULLER/LUKAS        ED${tag.slice(1, 6)} DMEISTS7 1025 343Y008F0019 000`,
+        barcode: `M1MULLER/LUKAS        ED${tag.slice(1, 6)} DMEISTS7 1025 343Y008F0019 000 TEL:+491701234567`,
         provider: 's7_dcs'
       };
     }

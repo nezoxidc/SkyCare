@@ -131,15 +131,19 @@ PNR_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
 
 def format_bcbp(surname: str, given: str, pnr: str, origin: str, dest: str,
-                carrier: str, flight_digits: str, julian_day: int, seat: str, seq_num: int) -> str:
-    """Формирует строго 60-символьный штрихкод IATA Resolution 792 (формат M)."""
+                carrier: str, flight_digits: str, julian_day: int, seat: str, seq_num: int,
+                phone: str | None = None) -> str:
+    """Формирует 60-символьный штрихкод IATA Resolution 792 (формат M) + опциональный телефон пассажира."""
     full_name = f"{surname}/{given}"[:20].ljust(20)
     pnr_field = pnr[:7].ljust(7)
     carrier_field = carrier[:3].ljust(3)
     flight_field = flight_digits[:5].ljust(5)
     seat_field = seat.rjust(4, "0")[:4]
     seq_field = f"{seq_num:04d} "
-    return f"M1{full_name}E{pnr_field}{origin}{dest}{carrier_field}{flight_field}{julian_day:03d}Y{seat_field}{seq_field}000"
+    core = f"M1{full_name}E{pnr_field}{origin}{dest}{carrier_field}{flight_field}{julian_day:03d}Y{seat_field}{seq_field}000"
+    if phone:
+        return f"{core} TEL:{phone}"
+    return core
 
 
 def generate_passengers(count: int, rng: random.Random) -> list[dict]:
@@ -247,7 +251,7 @@ def generate_check_ins(passengers: list[dict], flights: list[dict],
             checked_at = now - timedelta(minutes=rng.randint(1, 360))
             barcode = format_bcbp(
                 p["surname"], p["given_name"], pnr, f["origin"], f["destination"],
-                f["carrier"], digits, julian, seat, seat_idx + 1
+                f["carrier"], digits, julian, seat, seat_idx + 1, p.get("phone")
             )
             check_ins.append({
                 "event_id": f"S7-EVT-{f['flight_date'].replace('-', '')}-{run_tag}-{evt_seq:07d}",

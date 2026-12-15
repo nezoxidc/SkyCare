@@ -119,4 +119,11 @@ def test_dcs_status_and_generator_logic(tmp_path) -> None:
     assert (tmp_path / "flights.json").exists()
     assert (tmp_path / "check_ins.json").exists()
     assert not (tmp_path / "seed_postgres.sql").exists()
+
+    import json
+
+    check_ins = json.loads((tmp_path / "check_ins.json").read_text(encoding="utf-8"))
+    assert len(check_ins) == 30
+    assert "TEL:+" in check_ins[0]["barcode"]
+    assert check_ins[0]["passenger"]["phone"] in check_ins[0]["barcode"]
     assert "seed_sql" not in meta["files"]

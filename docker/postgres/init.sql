@@ -121,6 +121,7 @@ CREATE TABLE IF NOT EXISTS dictionaries.boarding_passes (
     compartment      VARCHAR(4),
     sequence_number  VARCHAR(16),
     barcode          VARCHAR(128),
+    passenger_phone  VARCHAR(40),
     dcs_provider     VARCHAR(32),
     checked_in       BOOLEAN      NOT NULL DEFAULT TRUE,
     checked_in_at    TIMESTAMPTZ,

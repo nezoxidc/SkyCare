@@ -83,11 +83,14 @@ public class JdbcIngestRepository implements IngestRepository {
     @Override
     public Optional<StoredCheckIn> insertCheckInIfAbsent(long flightId, long passengerId, IngestCheckIn c) {
         OffsetDateTime checkedAt = toUtc(c.checkedInAt() == null ? LocalDateTime.now() : c.checkedInAt());
+        String phone = (c.passenger() != null && c.passenger().phone() != null && !c.passenger().phone().isBlank())
+                ? c.passenger().phone().trim()
+                : null;
         String sql = """
                 INSERT INTO dictionaries.boarding_passes
                   (passenger_id, flight_id, seat_number, scanned_at,
-                   event_id, pnr, compartment, sequence_number, barcode, dcs_provider, checked_in, checked_in_at)
-                VALUES (?, ?, ?, CURRENT_TIMESTAMP, ?, ?, ?, ?, ?, ?, TRUE, ?)
+                   event_id, pnr, compartment, sequence_number, barcode, passenger_phone, dcs_provider, checked_in, checked_in_at)
+                VALUES (?, ?, ?, CURRENT_TIMESTAMP, ?, ?, ?, ?, ?, ?, ?, TRUE, ?)
                 ON CONFLICT DO NOTHING
                 RETURNING id
                 """;
@@ -101,6 +104,7 @@ public class JdbcIngestRepository implements IngestRepository {
                 c.compartment() == null ? "Y" : norm(c.compartment()),
                 c.sequenceNumber() == null ? "0001" : c.sequenceNumber(),
                 c.barcode(),
+                phone,
                 (c.provider() == null ? DcsProvider.S7_DCS : c.provider()).value(),
                 checkedAt);
         if (ids.isEmpty()) {
@@ -120,7 +124,8 @@ public class JdbcIngestRepository implements IngestRepository {
                        COALESCE(bp.pnr, '') AS pnr,
                        COALESCE(bp.seat_number, '') AS seat,
                        COALESCE(bp.checked_in, TRUE) AS checked_in,
-                       COALESCE(bp.dcs_provider, 's7_dcs') AS dcs_provider
+                       COALESCE(bp.dcs_provider, 's7_dcs') AS dcs_provider,
+                       COALESCE(bp.passenger_phone, p.phone) AS phone
                 FROM dictionaries.boarding_passes bp
                 JOIN data.flights f ON f.id = bp.flight_id
                 JOIN data.passengers p ON p.id = bp.passenger_id
@@ -145,7 +150,8 @@ public class JdbcIngestRepository implements IngestRepository {
                        COALESCE(bp.pnr, '') AS pnr,
                        COALESCE(bp.seat_number, '') AS seat,
                        COALESCE(bp.checked_in, TRUE) AS checked_in,
-                       COALESCE(bp.dcs_provider, 's7_dcs') AS dcs_provider
+                       COALESCE(bp.dcs_provider, 's7_dcs') AS dcs_provider,
+                       COALESCE(bp.passenger_phone, p.phone) AS phone
                 FROM dictionaries.boarding_passes bp
                 JOIN data.flights f ON f.id = bp.flight_id
                 JOIN data.passengers p ON p.id = bp.passenger_id
@@ -173,6 +179,7 @@ public class JdbcIngestRepository implements IngestRepository {
                        COALESCE(p.citizenship, 'RU') AS citizenship,
                        COALESCE(p.document_type, 'LEGACY') AS document_type,
                        COALESCE(p.document_number, '') AS document_number,
+                       COALESCE(bp.passenger_phone, p.phone) AS phone,
                        COALESCE(bp.pnr, '') AS pnr,
                        COALESCE(bp.seat_number, '') AS seat,
                        COALESCE(bp.compartment, 'Y') AS compartment,
@@ -221,6 +228,7 @@ public class JdbcIngestRepository implements IngestRepository {
                        COALESCE(p.citizenship, 'RU') AS citizenship,
                        COALESCE(p.document_type, 'LEGACY') AS document_type,
                        COALESCE(p.document_number, '') AS document_number,
+                       COALESCE(bp.passenger_phone, p.phone) AS phone,
                        COALESCE(bp.pnr, '') AS pnr,
                        COALESCE(bp.seat_number, '') AS seat,
                        COALESCE(bp.compartment, 'Y') AS compartment,
@@ -248,7 +256,8 @@ public class JdbcIngestRepository implements IngestRepository {
                 rs.getString("pnr"),
                 rs.getString("seat"),
                 rs.getBoolean("checked_in"),
-                parseProvider(rs.getString("dcs_provider")));
+                parseProvider(rs.getString("dcs_provider")),
+                rs.getString("phone"));
     }
 
     private static StoredCheckIn mapStoredCheckIn(ResultSet rs, int rowNum) throws SQLException {
@@ -268,6 +277,7 @@ public class JdbcIngestRepository implements IngestRepository {
                 rs.getString("citizenship"),
                 rs.getString("document_type"),
                 rs.getString("document_number"),
+                rs.getString("phone"),
                 rs.getString("pnr"),
                 rs.getString("seat"),
                 rs.getString("compartment"),

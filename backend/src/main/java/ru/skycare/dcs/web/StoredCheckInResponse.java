@@ -19,6 +19,7 @@ public record StoredCheckInResponse(
         String citizenship,
         String documentType,
         String documentNumber,
+        String phone,
         String pnr,
         String seat,
         String compartment,
@@ -32,7 +33,7 @@ public record StoredCheckInResponse(
                 c.id(), c.eventId(), c.flightId(), c.passengerId(),
                 c.flightNumber(), c.flightDate(), c.origin(), c.destination(),
                 c.surname(), c.givenName(), c.citizenship(), c.documentType(), c.documentNumber(),
-                c.pnr(), c.seat(), c.compartment(), c.barcode(), c.provider(),
+                c.phone(), c.pnr(), c.seat(), c.compartment(), c.barcode(), c.provider(),
                 c.checkedInAt(), c.receivedAt());
     }
 }

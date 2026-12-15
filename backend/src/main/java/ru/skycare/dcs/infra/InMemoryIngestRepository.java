@@ -71,7 +71,7 @@ public class InMemoryIngestRepository implements IngestRepository {
                 id, c.eventId(), flightId, passengerId,
                 norm(f.flightNumber()), f.flightDate(), norm(f.origin()), norm(f.destination()),
                 norm(p.surname()), norm(p.givenName()), norm(p.citizenship()),
-                norm(p.documentType()), norm(p.documentNumber()),
+                norm(p.documentType()), norm(p.documentNumber()), p.phone(),
                 norm(c.pnr()), norm(c.seat()),
                 c.compartment() == null ? "Y" : norm(c.compartment()),
                 c.barcode(),
@@ -93,7 +93,7 @@ public class InMemoryIngestRepository implements IngestRepository {
                         && c.surname().equals(ns) && c.pnr().equals(np))
                 .findFirst()
                 .map(c -> new DcsPassenger(c.flightNumber(), c.flightDate(), c.surname(), c.givenName(),
-                        c.pnr(), c.seat(), true, c.provider()));
+                        c.pnr(), c.seat(), true, c.provider(), c.phone()));
     }
 
     @Override
@@ -103,7 +103,7 @@ public class InMemoryIngestRepository implements IngestRepository {
                 .filter(c -> c.flightNumber().equals(nf) && c.flightDate().equals(flightDate))
                 .sorted(Comparator.comparing(StoredCheckIn::seat))
                 .map(c -> new DcsPassenger(c.flightNumber(), c.flightDate(), c.surname(), c.givenName(),
-                        c.pnr(), c.seat(), true, c.provider()))
+                        c.pnr(), c.seat(), true, c.provider(), c.phone()))
                 .toList();
     }
 

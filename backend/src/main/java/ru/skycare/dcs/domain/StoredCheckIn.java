@@ -17,6 +17,7 @@ public record StoredCheckIn(
         String citizenship,
         String documentType,
         String documentNumber,
+        String phone,
         String pnr,
         String seat,
         String compartment,

@@ -64,13 +64,13 @@ public class DemoDataLoader implements CommandLineRunner {
             night.applyDelay(d.plusDays(1).atTime(5, 0), DelaySource.MANUAL);
             flights.save(night);
 
-            dcs.register(new DcsPassenger("SU1234", d, "IVANOV", "IVAN", "ABC1234", "12A", true, DcsProvider.ASTRA_DCS));
-            dcs.register(new DcsPassenger("SU1234", d, "PETROV", "OLEG", "PTR2222", "13B", true, DcsProvider.ASTRA_DCS));
-            dcs.register(new DcsPassenger("SU1234", d, "PETROVA", "ANNA", "PET1234", "14C", true, DcsProvider.ASTRA_DCS));
-            dcs.register(new DcsPassenger("SU1500", d, "SIDOROV", "PETR", "QWE1111", "10A", true, DcsProvider.LEONARDO));
-            dcs.register(new DcsPassenger("SU1500", d, "SOKOLOV", "DMITRY", "LED1500", "4A", true, DcsProvider.LEONARDO));
-            dcs.register(new DcsPassenger("SU2100", d, "NIGHT", "MAN", "NGT0001", "1A", true, DcsProvider.ASTRA_DCS));
-            dcs.register(new DcsPassenger("SU2100", d, "MOROZOVA", "DARIA", "KGD2100", "7C", true, DcsProvider.ASTRA_DCS));
+            dcs.register(new DcsPassenger("SU1234", d, "IVANOV", "IVAN", "ABC1234", "12A", true, DcsProvider.ASTRA_DCS, "+79161000001"));
+            dcs.register(new DcsPassenger("SU1234", d, "PETROV", "OLEG", "PTR2222", "13B", true, DcsProvider.ASTRA_DCS, "+79161000002"));
+            dcs.register(new DcsPassenger("SU1234", d, "PETROVA", "ANNA", "PET1234", "14C", true, DcsProvider.ASTRA_DCS, "+79161000003"));
+            dcs.register(new DcsPassenger("SU1500", d, "SIDOROV", "PETR", "QWE1111", "10A", true, DcsProvider.LEONARDO, "+79161000004"));
+            dcs.register(new DcsPassenger("SU1500", d, "SOKOLOV", "DMITRY", "LED1500", "4A", true, DcsProvider.LEONARDO, "+79161000005"));
+            dcs.register(new DcsPassenger("SU2100", d, "NIGHT", "MAN", "NGT0001", "1A", true, DcsProvider.ASTRA_DCS, "+79161000006"));
+            dcs.register(new DcsPassenger("SU2100", d, "MOROZOVA", "DARIA", "KGD2100", "7C", true, DcsProvider.ASTRA_DCS, "+79161000007"));
         }
 
         hotels.save(new Hotel("HT-01", "Аэро Плаза", "Шоссейная ул., 2", 1.2, "+7 812 000-00-00"));
