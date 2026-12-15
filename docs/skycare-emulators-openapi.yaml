@@ -1,25 +1,26 @@
 openapi: 3.0.3
 
 info:
-  title: SkyCare Emulators API — эмуляторы внешних систем
-  version: 1.1.0
+  title: SkyCare Emulators API — эмуляторы внешних систем (C4 / C2)
+  version: 1.2.0
   description: |-
-    Спецификация API сервиса-эмулятора внешних систем для проекта SkyCare (FastAPI, порт 8081):
-    1. **Онлайн-табло аэропорта** (`/api/board/*`) — статусы и задержки рейсов.
-    2. **Система отеля PMS** (`/api/pms/*`) — квоты номеров, бронирования и отмены.
-    3. **Служба трансфера** (`/api/transfer/*`) — подача транспорта и списки пассажиров.
-    4. **Поставщик данных DCS (S7 Airlines)** (`/api/dcs/*`) — генерация 100 000 пассажиров,
-       9 000 рейсов, ~40 000 регистраций и потоковая/ручная отправка событий в SkyCare Backend.
+    Спецификация API сервиса-эмулятора внешних систем периметра SkyCare согласно схемам C4 и C2 (FastAPI, порт 8081):
+    1. **Поставщик данных DCS (S7 Airlines)** (`/api/dcs/*`) — генерация 100 000 пассажиров, 9 000 рейсов (для выгрузки сотруднику авиакомпании), ~38 000 регистраций и потоковая/ручная отправка посадочных талонов в SkyCare Backend.
+    2. **Система отеля PMS** (`/api/pms/*`) — квоты номеров, бронирования и отмены (после MVP).
+    3. **Служба трансфера** (`/api/transfer/*`) — подача транспорта и списки пассажиров (план).
+    4. **Шлюз SMS / push** (`/api/notifications/*`) — уведомления пассажиру (позже).
+
+    Данные о рейсах и задержках вносит исключительно сотрудник авиакомпании в веб-приложении SkyCare.
 
 servers:
   - url: http://127.0.0.1:8081
     description: Локальный сервер эмуляторов
 
 tags:
-  - name: Онлайн-табло (Board)
+  - name: Поставщик данных DCS (S7)
   - name: Система отеля (PMS)
   - name: Служба трансфера (Transfer)
-  - name: Поставщик данных DCS (S7)
+  - name: Шлюз SMS / push (Notifications)
   - name: Служебные
 
 paths:
@@ -31,54 +32,46 @@ paths:
         '200':
           description: OK
 
-  /api/board/flights:
-    get:
-      tags: [Онлайн-табло (Board)]
-      summary: Список рейсов на табло аэропорта
-      parameters:
-        - name: date
-          in: query
-          schema: { type: string, format: date }
-        - name: status
-          in: query
-          schema: { type: string, enum: [scheduled, delayed, cancelled] }
-        - name: airport
-          in: query
-          schema: { type: string, example: LED }
-      responses:
-        '200':
-          description: Список рейсов
-        '503':
-          description: Симуляция недоступности табло
-
-  /api/board/flights/{flight_ref}/delay:
-    patch:
-      tags: [Онлайн-табло (Board)]
-      summary: Задать задержку рейса на табло
-      parameters:
-        - name: flight_ref
-          in: path
-          required: true
-          schema: { type: string, example: SU1234 }
+  /api/notifications/send:
+    post:
+      tags: [Шлюз SMS / push (Notifications)]
+      summary: Отправить уведомление пассажиру (SMS / push)
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
+              required: [recipient, message]
               properties:
-                delay_minutes: { type: integer, example: 520 }
-                reason_code: { type: string, example: WEATHER }
-                reason_text: { type: string, example: 'Метеоусловия в аэропорту вылета' }
-            examples:
-              Задержка 8 ч 40 мин по погоде:
-                value:
-                  delay_minutes: 520
-                  reason_code: WEATHER
-                  reason_text: 'Неблагоприятные метеоусловия'
+                channel: { type: string, enum: [sms, push], default: sms }
+                recipient: { type: string, example: '+79991234567' }
+                message: { type: string, example: 'Ваш рейс задержан. Оформите отель в SkyCare.' }
       responses:
         '200':
-          description: Задержка обновлена
+          description: Уведомление доставлено
+        '503':
+          description: Симуляция недоступности шлюза уведомлений
+
+  /api/dcs/dataset/flights:
+    get:
+      tags: [Поставщик данных DCS (S7)]
+      summary: Получить сгенерированный массив рейсов (для импорта сотрудником авиакомпании в веб-кабинете)
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, default: 200 }
+      responses:
+        '200':
+          description: Список рейсов из flights.json
+
+  /api/dcs/dataset/flights.json:
+    get:
+      tags: [Поставщик данных DCS (S7)]
+      summary: Скачать файл flights.json для загрузки сотрудником авиакомпании
+      responses:
+        '200':
+          description: JSON-файл расписания рейсов
 
   /api/pms/hotels:
     get:
