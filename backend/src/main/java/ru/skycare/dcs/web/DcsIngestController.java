@@ -17,11 +17,12 @@ import ru.skycare.dcs.application.DcsIngestService;
 import ru.skycare.dcs.application.DcsIngestSettings;
 
 /**
- * Шлюз приёма данных от внешних поставщиков DCS (имитация S7 / Astra DCS / Leonardo).
- * Принимает расписание рейсов и поток событий регистрации пассажиров, сохраняет в PostgreSQL.
+ * Шлюз приёма регистраций пассажиров (посадочных талонов) от внешних поставщиков DCS (S7 / Astra DCS / Leonardo).
+ * ВАЖНО (правило архитектуры): данные о рейсах загружает ИСКЛЮЧИТЕЛЬНО сотрудник авиакомпании (роль airline_staff).
+ * Поставщик DCS передаёт только факты регистрации пассажиров на уже загруженные авиакомпанией рейсы.
  */
 @RestController
-@Tag(name = "Интеграция с DCS", description = "Приём рейсов и потока регистраций от поставщиков DCS (S7 / Astra DCS / Leonardo)")
+@Tag(name = "Интеграция с DCS", description = "Приём потока регистраций пассажиров (посадочных талонов) от DCS. Загрузка рейсов — строго роль airline_staff.")
 public class DcsIngestController {
     private static final String AUTH = "Authorization";
     private static final String API_KEY = "X-Api-Key";
@@ -38,13 +39,12 @@ public class DcsIngestController {
 
     @PostMapping("/api/v1/integrations/dcs/flights")
     @Operation(
-            summary = "Принять один рейс из расписания DCS",
-            description = "Доступ: заголовок X-Api-Key либо Bearer-токен ролей dcs_provider / airline_staff / admin. Делает UPSERT по (flight_number, flight_date).")
+            summary = "Загрузить один рейс в расписание",
+            description = "СТРОГО Bearer-токен сотрудника авиакомпании (роль airline_staff). X-Api-Key, dcs_provider и admin получают 401/403.")
     public Map<String, Object> ingestFlight(
             @RequestHeader(value = AUTH, required = false) String authHeader,
-            @RequestHeader(value = API_KEY, required = false) String apiKey,
             @Valid @RequestBody IngestFlightRequest req) {
-        requireProviderAccess(authHeader, apiKey);
+        access.requireStrict(authHeader, Role.AIRLINE_STAFF);
         long id = ingest.ingestFlight(req.toDomain());
         return Map.of("status", "accepted", "flight_id", id, "flight_number", req.flightNumber(),
                 "flight_date", req.flightDate().toString());
@@ -52,13 +52,12 @@ public class DcsIngestController {
 
     @PostMapping("/api/v1/integrations/dcs/flights/batch")
     @Operation(
-            summary = "Пакетный приём расписания рейсов из DCS",
-            description = "Принимает массив рейсов (например, расписание S7 на несколько месяцев вперёд) и вставляет в PostgreSQL одним batch-запросом.")
+            summary = "Пакетная загрузка расписания рейсов",
+            description = "СТРОГО Bearer-токен сотрудника авиакомпании (роль airline_staff). Загрузка расписания от имени DCS/admin запрещена.")
     public Map<String, Object> ingestFlightsBatch(
             @RequestHeader(value = AUTH, required = false) String authHeader,
-            @RequestHeader(value = API_KEY, required = false) String apiKey,
             @Valid @RequestBody IngestFlightBatchRequest req) {
-        requireProviderAccess(authHeader, apiKey);
+        access.requireStrict(authHeader, Role.AIRLINE_STAFF);
         int saved = ingest.ingestFlightsBatch(req.flights().stream().map(IngestFlightRequest::toDomain).toList());
         return Map.of("status", "accepted", "saved_count", saved);
     }
@@ -66,7 +65,7 @@ public class DcsIngestController {
     @PostMapping("/api/v1/integrations/dcs/check-ins")
     @Operation(
             summary = "Принять событие регистрации пассажира (посадочный талон)",
-            description = "Валидирует входящий JSON, сохраняет пассажира, рейс (если передан) и факт регистрации в PostgreSQL. При дубле (event_id или flight+passenger) возвращает 409 DUPLICATE_CHECK_IN.")
+            description = "Валидирует входящий JSON и сохраняет пассажира и посадочный талон в PostgreSQL. Рейс должен быть предварительно загружен сотрудником авиакомпании (иначе 404 FLIGHT_NOT_FOUND). При дубле возвращает 409 DUPLICATE_CHECK_IN.")
     public StoredCheckInResponse ingestCheckIn(
             @RequestHeader(value = AUTH, required = false) String authHeader,
             @RequestHeader(value = API_KEY, required = false) String apiKey,
@@ -78,7 +77,7 @@ public class DcsIngestController {
     @PostMapping("/api/v1/integrations/dcs/check-ins/batch")
     @Operation(
             summary = "Пакетный приём событий регистрации",
-            description = "Принимает массив регистраций, возвращает число принятых, дублей и ошибок валидации.")
+            description = "Принимает массив регистраций пассажиров на уже загруженные авиакомпанией рейсы, возвращает число принятых, дублей и ошибок.")
     public DcsIngestService.BatchSummary ingestCheckInsBatch(
             @RequestHeader(value = AUTH, required = false) String authHeader,
             @RequestHeader(value = API_KEY, required = false) String apiKey,
@@ -89,7 +88,7 @@ public class DcsIngestController {
 
     @GetMapping("/api/v1/integrations/dcs/stats")
     @Operation(
-            summary = "Статистика принятых данных DCS в PostgreSQL",
+            summary = "Статистика принятых данных в PostgreSQL",
             description = "Открытый мониторинг: количество пассажиров, рейсов, регистраций и отклонённых дублей в БД.")
     public IngestStatsResponse stats() {
         return IngestStatsResponse.from(ingest.stats());

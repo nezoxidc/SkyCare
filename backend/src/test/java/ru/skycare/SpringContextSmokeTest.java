@@ -6,6 +6,7 @@ import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.is;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -122,23 +123,55 @@ class SpringContextSmokeTest {
     }
 
     @Test
-    void dcsIngestEndpointValidatesSavesAndRejectsDuplicates() throws Exception {
-        String payload = """
+    void onlyAirlineStaffCanUploadFlightsAndModifyDelays() throws Exception {
+        String airlineToken = login("airline");
+        String adminToken = login("admin");
+        String dcsToken = login("s7dcs");
+        String hotelToken = login("hotel");
+
+        String flightPayload = """
+                {
+                  "carrier": "S7",
+                  "flight_number": "S71055",
+                  "flight_date": "2026-12-08",
+                  "origin": "DME",
+                  "destination": "OVB",
+                  "scheduled_departure": "2026-12-08T11:30:00"
+                }
+                """;
+
+        // Admin, DCS и отель НЕ могут загружать рейсы -> 403 FORBIDDEN
+        mvc.perform(post("/api/v1/flights")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(flightPayload))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error.code", is("FORBIDDEN")));
+
+        mvc.perform(post("/api/v1/flights")
+                        .header("Authorization", "Bearer " + dcsToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(flightPayload))
+                .andExpect(status().isForbidden());
+
+        mvc.perform(post("/api/v1/flights")
+                        .header("Authorization", "Bearer " + hotelToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(flightPayload))
+                .andExpect(status().isForbidden());
+
+        // Даже на DCS-эндпоинте /integrations/dcs/flights X-Api-Key без роли airline_staff -> 401 UNAUTHORIZED
+        mvc.perform(post("/api/v1/integrations/dcs/flights")
+                        .header("X-Api-Key", "skycare-dcs-demo-key")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(flightPayload))
+                .andExpect(status().isUnauthorized());
+
+        String checkInPayload = """
                 {
                   "event_id": "EVT-SMOKE-001",
                   "flight_number": "S71055",
                   "flight_date": "2026-12-08",
-                  "flight": {
-                    "flight_number": "S71055",
-                    "carrier": "S7",
-                    "flight_date": "2026-12-08",
-                    "origin": "DME",
-                    "destination": "OVB",
-                    "scheduled_departure": "2026-12-08T11:30:00",
-                    "aircraft_type": "A320neo",
-                    "capacity": 180,
-                    "status": "scheduled"
-                  },
                   "passenger": {
                     "external_id": "PAX-SMOKE-1",
                     "surname": "SMIRNOVA",
@@ -162,10 +195,44 @@ class SpringContextSmokeTest {
                 }
                 """;
 
+        // Пока сотрудник авиакомпании не загрузил рейс, DCS-регистрация -> 404 FLIGHT_NOT_FOUND
         mvc.perform(post("/api/v1/integrations/dcs/check-ins")
                         .header("X-Api-Key", "skycare-dcs-demo-key")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(payload))
+                        .content(checkInPayload))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.error.code", is("FLIGHT_NOT_FOUND")));
+
+        // Сотрудник авиакомпании загружает рейс -> 200 OK
+        String createdBody = mvc.perform(post("/api/v1/flights")
+                        .header("Authorization", "Bearer " + airlineToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(flightPayload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.flight_number", is("S71055")))
+                .andReturn().getResponse().getContentAsString();
+        String createdId = json.readTree(createdBody).get("id").asText();
+
+        // Admin НЕ может менять задержку -> 403 FORBIDDEN, а сотрудник авиакомпании может -> 200 OK
+        String delayPayload = "{\"actual_departure\":\"2026-12-08T20:00:00\",\"source\":\"manual\",\"comment\":\"Погодные условия\"}";
+        mvc.perform(patch("/api/v1/flights/" + createdId + "/delay")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(delayPayload))
+                .andExpect(status().isForbidden());
+
+        mvc.perform(patch("/api/v1/flights/" + createdId + "/delay")
+                        .header("Authorization", "Bearer " + airlineToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(delayPayload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.delay_minutes", is(510)));
+
+        // Теперь DCS-регистрация на загруженный авиакомпанией рейс -> 200 OK
+        mvc.perform(post("/api/v1/integrations/dcs/check-ins")
+                        .header("X-Api-Key", "skycare-dcs-demo-key")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(checkInPayload))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.event_id", is("EVT-SMOKE-001")))
                 .andExpect(jsonPath("$.flight_number", is("S71055")))
@@ -175,7 +242,7 @@ class SpringContextSmokeTest {
         mvc.perform(post("/api/v1/integrations/dcs/check-ins")
                         .header("X-Api-Key", "skycare-dcs-demo-key")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(payload))
+                        .content(checkInPayload))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.error.code", is("DUPLICATE_CHECK_IN")));
 

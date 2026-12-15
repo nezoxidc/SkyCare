@@ -48,4 +48,15 @@ public class AccessControl {
         }
         return user;
     }
+
+    /** Строгая проверка роли БЕЗ обхода для ADMIN (например, загрузка/изменение рейсов — только сотрудник авиакомпании). */
+    public User requireStrict(String header, Role... roles) {
+        User user = authenticate(header);
+        if (!List.of(roles).contains(user.role())) {
+            throw new AppException(ErrorCode.FORBIDDEN,
+                    "Операция доступна строго ролям " + List.of(roles).stream().map(Role::value).toList()
+                            + " (текущая роль: " + user.role().value() + ")");
+        }
+        return user;
+    }
 }

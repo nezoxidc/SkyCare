@@ -131,6 +131,8 @@ public final class TestApp {
         events.on(ServiceOrderEvents.ServiceCancelled.class, jl::on);
         events.on(ServiceOrderEvents.VerifyPerformed.class, jl::on);
         events.on(FlightEvents.FlightDelayUpdated.class, jl::on);
+        events.on(FlightEvents.FlightUploaded.class, jl::on);
+        events.on(FlightEvents.FlightsImported.class, jl::on);
         events.on(HotelEvents.QuotaUpdated.class, jl::on);
         DelayRecalculationService recalculation = new DelayRecalculationService(lookup, cases, orders, entitlements,
                 lifecycle);

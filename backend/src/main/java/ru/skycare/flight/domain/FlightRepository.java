@@ -12,4 +12,10 @@ public interface FlightRepository {
     List<Flight> findAll();
 
     void save(Flight flight);
+
+    /** Создать или обновить рейс по (flightNumber, scheduledDeparture), вернуть сохранённый экземпляр с присвоенным id. */
+    Flight upsert(Flight flight);
+
+    /** Пакетная загрузка рейсов сотрудником авиакомпании. */
+    int upsertBatch(List<Flight> flights);
 }

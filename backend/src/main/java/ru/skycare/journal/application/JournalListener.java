@@ -13,6 +13,8 @@ import ru.skycare.caseflow.domain.ServiceOrderEvents.ServiceRedeemed;
 import ru.skycare.caseflow.domain.ServiceOrderEvents.VerifyPerformed;
 import ru.skycare.entitlement.domain.ServiceType;
 import ru.skycare.flight.domain.FlightEvents.FlightDelayUpdated;
+import ru.skycare.flight.domain.FlightEvents.FlightUploaded;
+import ru.skycare.flight.domain.FlightEvents.FlightsImported;
 import ru.skycare.journal.domain.JournalEvent;
 import ru.skycare.partner.hotel.domain.HotelEvents.QuotaUpdated;
 
@@ -81,6 +83,20 @@ public class JournalListener {
         journal.record(new JournalDraft(JournalEvent.FLIGHT_DELAY_UPDATED, null, null, null, e.flightId(),
                 e.flightNumber(), e.actor(), "Задержка " + e.delayMinutes() + " мин (" + e.source().value() + ")"
                 + (e.comment() != null ? ": " + e.comment() : "")));
+    }
+
+    @EventListener
+    @Order(JournalListener.ORDER)
+    public void on(FlightUploaded e) {
+        journal.record(new JournalDraft(JournalEvent.FLIGHT_UPLOADED, null, null, null, e.flightId(),
+                e.flightNumber(), e.actor(), "Сотрудник авиакомпании загрузил рейс " + e.flightNumber() + " (" + e.route() + ")"));
+    }
+
+    @EventListener
+    @Order(JournalListener.ORDER)
+    public void on(FlightsImported e) {
+        journal.record(new JournalDraft(JournalEvent.FLIGHT_UPLOADED, null, null, null, null,
+                null, e.actor(), "Сотрудник авиакомпании загрузил расписание: " + e.count() + " рейсов"));
     }
 
     @EventListener
