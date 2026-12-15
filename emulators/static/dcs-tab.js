@@ -51,6 +51,18 @@
   }
 
   let defaultsSynced = false;
+  let webUrlResolved = `${window.location.protocol}//${window.location.hostname}:8082/`;
+
+  function applyResolvedHostLinks(frontendPort) {
+    const port = String(frontendPort || '8082').trim();
+    const proto = window.location.protocol;
+    const host = window.location.hostname;
+    const isDefaultPort = (proto === 'http:' && port === '80') || (proto === 'https:' && port === '443');
+    webUrlResolved = isDefaultPort ? `${proto}//${host}/` : `${proto}//${host}:${port}/`;
+    const swaggerUrl = `${webUrlResolved}swagger-ui.html`;
+    document.querySelectorAll('[data-web-link]').forEach((a) => { a.href = webUrlResolved; });
+    document.querySelectorAll('[data-swagger-link]').forEach((a) => { a.href = swaggerUrl; });
+  }
 
   async function refreshBackendSnapshot() {
     try {
@@ -105,7 +117,7 @@
               btn.addEventListener('click', async () => {
                 try {
                   await navigator.clipboard.writeText(btn.dataset.copyBc);
-                  showToast('Штрихкод скопирован — вставьте его на http://localhost:8082/');
+                  showToast(`Штрихкод скопирован — вставьте его на ${webUrlResolved}`);
                 } catch {
                   showToast(btn.dataset.copyBc);
                 }
@@ -128,6 +140,7 @@
       if (!defaultsSynced) {
         defaultsSynced = true;
         if (s.target_url && $('dcs-target')) $('dcs-target').value = s.target_url;
+        applyResolvedHostLinks(s.frontend_port);
       }
       if ($('dcs-target-preview')) $('dcs-target-preview').textContent = $('dcs-target')?.value || s.target_url;
 

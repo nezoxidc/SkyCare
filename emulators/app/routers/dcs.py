@@ -24,6 +24,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent.parent
 GEN_DIR = BASE_DIR / "generated"
 DEFAULT_BACKEND_URL = os.getenv("SKYCARE_BACKEND_URL", "http://127.0.0.1:8080").rstrip("/")
 DEFAULT_API_KEY = os.getenv("SKYCARE_DCS_API_KEY", "skycare-dcs-demo-key")
+FRONTEND_PORT = os.getenv("FRONTEND_PORT", "8082").strip()
 
 
 class GenerateDatasetRequest(BaseModel):
@@ -116,6 +117,7 @@ class DcsStreamState:
             "last_sent_at": self.last_sent_at,
             "last_response": self.last_response,
             "dataset": self.metadata(),
+            "frontend_port": FRONTEND_PORT,
         }
 
 

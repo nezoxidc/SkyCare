@@ -1471,7 +1471,9 @@
       loginError: null,
 
       // Backend connection (Live API + graceful demo fallback)
-      backendUrl: 'http://localhost:8080/',
+      backendUrl: (window.location.protocol === 'http:' || window.location.protocol === 'https:')
+        ? (window.location.origin + '/')
+        : 'http://localhost:8080/',
       backendHealth: null,
       liveMode: false,
       authToken: null,
@@ -1557,7 +1559,12 @@
       newFlightTime: '11:30',
       importJsonDraft: '',
       importFeedback: null,
-      emulatorUrl: 'http://localhost:8081',
+      emulatorUrl: (window.location.protocol === 'http:' || window.location.protocol === 'https:')
+        ? (window.location.origin + '/emulators-api')
+        : 'http://localhost:8081/api',
+      emulatorUiUrl: (window.location.protocol === 'http:' || window.location.protocol === 'https:')
+        ? (window.location.protocol + '//' + window.location.hostname + ':8081/')
+        : 'http://localhost:8081/',
 
       hotelBarcode: SEED_PETROVA,
       hotelVerify: null,
@@ -1702,7 +1709,10 @@
      LIVE BACKEND API CLIENT (with graceful offline demo fallback)
      ========================================================= */
   function apiBase() {
-    let url = (state.backendUrl || 'http://localhost:8080/').trim();
+    const fallback = (window.location.protocol === 'http:' || window.location.protocol === 'https:')
+      ? (window.location.origin + '/')
+      : 'http://localhost:8080/';
+    let url = (state.backendUrl || fallback).trim();
     if (!url.endsWith('/')) url += '/';
     return url;
   }
@@ -2461,7 +2471,7 @@
 
   async function pullFlightsJsonFromGenerator() {
     try {
-      const r = await fetch(`${state.emulatorUrl.replace(/\/$/, '')}/api/dcs/dataset/flights?limit=200`);
+      const r = await fetch(`${state.emulatorUrl.replace(/\/$/, '')}/dcs/dataset/flights?limit=200`);
       const data = await r.json();
       if (!r.ok) throw new Error(data?.error?.message || `HTTP ${r.status}`);
       state.flightUploadMode = 'import';
@@ -2470,8 +2480,8 @@
       toast(`Загружен предпросмотр (${data.returned} рейсов)`, 'ok');
       render();
     } catch (e) {
-      state.importFeedback = { kind: 'err', text: `Не удалось получить flights.json из эмулятора (${state.emulatorUrl}): ${e.message}. Сначала сгенерируйте датасет на порту 8081 или загрузите локальный JSON-файл.` };
-      toast('Сначала сгенерируйте датасет на порту 8081', 'err');
+      state.importFeedback = { kind: 'err', text: `Не удалось получить flights.json из эмулятора (${state.emulatorUrl}): ${e.message}. Сначала сгенерируйте датасет в панели эмуляторов или загрузите локальный JSON-файл.` };
+      toast('Сначала сгенерируйте датасет в эмуляторе', 'err');
       render();
     }
   }
@@ -2810,7 +2820,7 @@
               return `
                 <div class="decision-box info" style="font-size:13px">
                   В таблице <code>dictionaries.boarding_passes</code> пока нет посадочных со штрихкодом BCBP из эмулятора S7.
-                  Откройте <a href="http://localhost:8081/" target="_blank" rel="noopener">эмулятор DCS (порт 8081)</a> и нажмите <strong>«+1 запись»</strong> или <strong>«Запустить поток»</strong>, затем нажмите «Обновить».
+                  Откройте <a href="${esc(state.emulatorUiUrl)}" target="_blank" rel="noopener">эмулятор DCS (порт 8081)</a> и нажмите <strong>«+1 запись»</strong> или <strong>«Запустить поток»</strong>, затем нажмите «Обновить».
                 </div>
               `;
             }
@@ -3130,7 +3140,7 @@
             </div>
             <div style="display:flex; gap:8px; flex-wrap:wrap">
               <button type="button" class="btn btn-sky-outline btn-sm" id="btn-ov-refresh">Обновить из БД</button>
-              <a href="http://localhost:8081/" target="_blank" rel="noopener" class="btn btn-navy btn-sm" style="text-decoration:none">Открыть эмуляторы ↗</a>
+              <a href="${esc(state.emulatorUiUrl)}" target="_blank" rel="noopener" class="btn btn-navy btn-sm" style="text-decoration:none">Открыть эмуляторы ↗</a>
             </div>
           </div>
           <div class="grid-4">

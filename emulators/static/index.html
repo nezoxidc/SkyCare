@@ -66,11 +66,11 @@
     </nav>
 
     <div class="sidebar-footer" id="sidebar-footer">
-      <a class="btn btn-sm" href="http://localhost:8082/" target="_blank" rel="noopener" style="text-decoration:none; width:100%">SkyCare Web (порт 8082) ↗</a>
-      <button class="btn btn-sm" id="btn-reset-all" type="button" style="width:100%">Сбросить демо-табло/PMS</button>
+      <a class="btn btn-sm" data-web-link href="http://localhost:8082/" target="_blank" rel="noopener" style="text-decoration:none; width:100%">SkyCare Web ↗</a>
+      <button class="btn btn-sm" id="btn-reset-all" type="button" style="width:100%">Сбросить демо-PMS/трансфер</button>
       <div class="footer-links">
         <a href="/docs" target="_blank" rel="noopener">Swagger API ↗</a>
-        <a href="http://localhost:8080/swagger-ui.html" target="_blank" rel="noopener">Backend Swagger ↗</a>
+        <a data-swagger-link href="http://localhost:8080/swagger-ui.html" target="_blank" rel="noopener">Backend Swagger ↗</a>
       </div>
     </div>
   </aside>
@@ -307,7 +307,7 @@
             </div>
             <div class="workflow-actions">
               <a class="btn" href="/api/dcs/dataset/flights.json" download="flights.json" style="text-decoration:none">Скачать flights.json</a>
-              <a class="btn btn-navy" href="http://localhost:8082/" target="_blank" rel="noopener" style="text-decoration:none">Кабинет авиакомпании ↗</a>
+              <a class="btn btn-navy" data-web-link href="http://localhost:8082/" target="_blank" rel="noopener" style="text-decoration:none">Кабинет авиакомпании ↗</a>
             </div>
           </div>
 
