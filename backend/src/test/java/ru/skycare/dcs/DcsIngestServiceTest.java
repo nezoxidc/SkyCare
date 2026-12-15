@@ -22,6 +22,7 @@ import ru.skycare.flight.infra.InMemoryFlightRepository;
 
 /**
  * Автономные юнит-тесты приёма потока DCS на мок-данных (не зависят от демо-данных или внешней БД).
+ * Проверяют правило: DCS не создаёт рейсы — рейс должен быть предварительно загружен сотрудником авиакомпании.
  */
 class DcsIngestServiceTest {
 
@@ -50,12 +51,26 @@ class DcsIngestServiceTest {
     }
 
     @Test
-    void acceptsValidCheckInAndExposesPassengerInDcs() {
+    void rejectsCheckInWhenFlightWasNotUploadedByAirline() {
         LocalDate tomorrow = LocalDate.now().plusDays(1);
         IngestFlight fl = mockFlight(tomorrow);
-        IngestPassenger pax = mockPassenger("KAZAKOV", "KZ9876543", "KZ");
+        IngestPassenger pax = mockPassenger("UNLISTED", "RU11223344", "RU");
 
-        StoredCheckIn saved = ingest.ingestCheckIn(mockCheckIn("EVT-1", tomorrow, fl, pax, "PNR001", "12A"));
+        AppException err = assertThrows(AppException.class,
+                () -> ingest.ingestCheckIn(mockCheckIn("EVT-NO-FLIGHT", tomorrow, fl, pax, "PNR404", "10A")));
+        assertEquals(ErrorCode.FLIGHT_NOT_FOUND, err.code());
+        assertEquals(404, err.code().httpStatus());
+        assertEquals(0, ingest.stats().flightsCount());
+    }
+
+    @Test
+    void acceptsValidCheckInAfterAirlineUploadsFlight() {
+        LocalDate tomorrow = LocalDate.now().plusDays(1);
+        IngestFlight fl = mockFlight(tomorrow);
+        ingest.ingestFlight(fl);
+
+        IngestPassenger pax = mockPassenger("KAZAKOV", "KZ9876543", "KZ");
+        StoredCheckIn saved = ingest.ingestCheckIn(mockCheckIn("EVT-1", tomorrow, null, pax, "PNR001", "12A"));
 
         assertEquals("S71042", saved.flightNumber());
         assertEquals("KZ", saved.citizenship());
@@ -67,17 +82,18 @@ class DcsIngestServiceTest {
     void rejectsDuplicateByEventIdAndByFlightPassengerPair() {
         LocalDate tomorrow = LocalDate.now().plusDays(1);
         IngestFlight fl = mockFlight(tomorrow);
+        ingest.ingestFlight(fl);
         IngestPassenger pax = mockPassenger("MULLER", "DE4455667", "DE");
 
-        ingest.ingestCheckIn(mockCheckIn("EVT-DUP-1", tomorrow, fl, pax, "PNR100", "04B"));
+        ingest.ingestCheckIn(mockCheckIn("EVT-DUP-1", tomorrow, null, pax, "PNR100", "04B"));
 
         AppException dupEvent = assertThrows(AppException.class,
-                () -> ingest.ingestCheckIn(mockCheckIn("EVT-DUP-1", tomorrow, fl, pax, "PNR100", "04B")));
+                () -> ingest.ingestCheckIn(mockCheckIn("EVT-DUP-1", tomorrow, null, pax, "PNR100", "04B")));
         assertEquals(ErrorCode.DUPLICATE_CHECK_IN, dupEvent.code());
         assertEquals(409, dupEvent.code().httpStatus());
 
         AppException dupPaxOnFlight = assertThrows(AppException.class,
-                () -> ingest.ingestCheckIn(mockCheckIn("EVT-DUP-2", tomorrow, fl, pax, "PNR101", "05C")));
+                () -> ingest.ingestCheckIn(mockCheckIn("EVT-DUP-2", tomorrow, null, pax, "PNR101", "05C")));
         assertEquals(ErrorCode.DUPLICATE_CHECK_IN, dupPaxOnFlight.code());
         assertEquals(2, ingest.stats().duplicatesRejected());
     }
@@ -90,11 +106,12 @@ class DcsIngestServiceTest {
         assertEquals(ErrorCode.BAD_REQUEST,
                 assertThrows(AppException.class, () -> ingest.ingestFlight(badFlight)).code());
 
+        ingest.ingestFlight(mockFlight(tomorrow));
         IngestPassenger futureBirth = new IngestPassenger("P", "FUTURE", "MAN", null,
                 LocalDate.of(3001, 1, 1), "M", "RU", "RU_PASSPORT", "4500123456", null, null);
         assertEquals(ErrorCode.BAD_REQUEST,
                 assertThrows(AppException.class,
-                        () -> ingest.ingestCheckIn(mockCheckIn("EVT-BAD", tomorrow, mockFlight(tomorrow), futureBirth, "PNR9", "1A")))
+                        () -> ingest.ingestCheckIn(mockCheckIn("EVT-BAD", tomorrow, null, futureBirth, "PNR9", "1A")))
                         .code());
     }
 
@@ -102,16 +119,18 @@ class DcsIngestServiceTest {
     void batchSeparatesAcceptedDuplicatesAndInvalidItems() {
         LocalDate tomorrow = LocalDate.now().plusDays(1);
         IngestFlight fl = mockFlight(tomorrow);
+        ingest.ingestFlight(fl);
+
         IngestPassenger p1 = mockPassenger("ONE", "DOC100", "RU");
         IngestPassenger p2 = mockPassenger("TWO", "DOC200", "UZ");
         IngestPassenger bad = new IngestPassenger("P", "BAD", "X", null,
                 LocalDate.of(1990, 1, 1), "X", "RU", "RU_PASSPORT", "DOC300", null, null);
 
         DcsIngestService.BatchSummary sum = ingest.ingestCheckInsBatch(List.of(
-                mockCheckIn("B-1", tomorrow, fl, p1, "PNR1", "1A"),
-                mockCheckIn("B-1", tomorrow, fl, p1, "PNR1", "1A"),
-                mockCheckIn("B-2", tomorrow, fl, p2, "PNR2", "2A"),
-                mockCheckIn("B-3", tomorrow, fl, bad, "PNR3", "3A")));
+                mockCheckIn("B-1", tomorrow, null, p1, "PNR1", "1A"),
+                mockCheckIn("B-1", tomorrow, null, p1, "PNR1", "1A"),
+                mockCheckIn("B-2", tomorrow, null, p2, "PNR2", "2A"),
+                mockCheckIn("B-3", tomorrow, null, bad, "PNR3", "3A")));
 
         assertEquals(4, sum.total());
         assertEquals(2, sum.accepted());

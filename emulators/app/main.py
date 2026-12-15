@@ -10,21 +10,23 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from app.routers import board, dcs, meta, pms, transfer
+from app.routers import dcs, meta, notifications, pms, transfer
 from app.store import DomainError, store
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 STATIC_DIR = BASE_DIR / "static"
 
 app = FastAPI(
-    title="SkyCare — Эмуляторы внешних систем",
+    title="SkyCare — Эмуляторы внешних систем (C4 / C2)",
     description=(
-        "Эмуляторы трёх внешних систем для проекта SkyCare: "
-        "1) онлайн-табло аэропорта / система авиакомпании, "
-        "2) система отеля (PMS), "
-        "3) служба трансфера / агрегатор такси."
+        "Эмуляторы внешних систем периметра SkyCare согласно схемам C4 и C2: "
+        "1) Эмулятор DCS (поток регистраций пассажиров / посадочных талонов), "
+        "2) PMS отеля (квоты и бронирования), "
+        "3) Система трансферной компании (заказы и подача транспорта), "
+        "4) Шлюз SMS / push уведомлений. "
+        "Данные о рейсах и задержках вносит исключительно сотрудник авиакомпании в веб-приложении SkyCare."
     ),
-    version="1.0.0",
+    version="1.1.0",
 )
 
 app.add_middleware(
@@ -37,12 +39,12 @@ app.add_middleware(
 
 
 def _detect_system(path: str) -> str | None:
-    if path.startswith("/api/board"):
-        return "board"
     if path.startswith("/api/pms"):
         return "pms"
     if path.startswith("/api/transfer"):
         return "transfer"
+    if path.startswith("/api/notifications"):
+        return "notifications"
     if path.startswith("/api/dcs"):
         return "dcs"
     return None
@@ -114,10 +116,10 @@ async def handle_domain_error(_request: Request, exc: DomainError) -> JSONRespon
     )
 
 
-app.include_router(board.router)
+app.include_router(dcs.router)
 app.include_router(pms.router)
 app.include_router(transfer.router)
-app.include_router(dcs.router)
+app.include_router(notifications.router)
 app.include_router(meta.router)
 
 if STATIC_DIR.exists():

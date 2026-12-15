@@ -1,14 +1,16 @@
 openapi: 3.0.3
 
 info:
-  title: SkyCare DCS Ingest API (приём рейсов и регистраций пассажиров)
-  version: 0.3.0
+  title: SkyCare Flights & DCS Ingest API (загрузка рейсов авиакомпанией и приём регистраций DCS)
+  version: 0.4.0
   description: |-
-    Спецификация API приёма расписания рейсов и потока фактов регистрации пассажиров (посадочных талонов)
-    от внешних поставщиков DCS (имитация S7 Airlines / Astra DCS / Leonardo) в SkyCare Backend (PostgreSQL).
+    Спецификация API SkyCare (Java 21 / Spring Boot 3 + PostgreSQL 16, схемы `data.*` и `dictionaries.*`).
+
+    **Архитектурное правило (C4 / C2):**
+    - Все данные о рейсах и задержках загружает и изменяет **исключительно сотрудник авиакомпании** (роль `airline_staff`, строгое ограничение — даже `admin` и `dcs_provider` получают `403 FORBIDDEN`).
+    - Поставщик DCS (`X-Api-Key` или роль `dcs_provider`) передаёт только факты регистрации пассажиров (посадочные талоны) на уже загруженные авиакомпанией рейсы (иначе `404 FLIGHT_NOT_FOUND`).
 
     Все поля передаются в `snake_case`, даты — `YYYY-MM-DD`, дата-время — ISO-8601 без зоны (`YYYY-MM-DDTHH:mm:ss`).
-    Авторизация: заголовок `X-Api-Key` либо `Authorization: Bearer <token>` (роли `dcs_provider`, `airline_staff`, `admin`).
 
 servers:
   - url: http://localhost:8080
@@ -16,9 +18,9 @@ servers:
 
 tags:
   - name: Приём расписания
-    description: Загрузка и обновление рейсов авиакомпании в таблице dcs_flights
+    description: Загрузка и обновление рейсов в таблице data.flights (строго роль airline_staff)
   - name: Приём регистраций
-    description: Приём фактов регистрации (посадочных талонов) в таблицы passengers и check_ins
+    description: Приём фактов регистрации (посадочных талонов) в таблицы data.passengers и dictionaries.boarding_passes
   - name: Мониторинг и манифест
     description: Проверка объёма данных в БД и просмотр зарегистрированных пассажиров рейса
 
@@ -27,13 +29,68 @@ security:
   - BearerAuth: []
 
 paths:
+  /api/v1/flights:
+    post:
+      tags:
+        - Приём расписания
+      summary: Загрузить/добавить один рейс (строго сотрудник авиакомпании)
+      description: |-
+        Доступ: **строго `Bearer <token>` роли `airline_staff`**. Роли `admin`, `dcs_provider`, `hotel`, `driver`, `storage` и `X-Api-Key` получают `401/403`.
+        Сохраняет рейс в `data.flights` (и при наличии `actual_departure` — задержку в `dictionaries.flight_delays`).
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IngestFlightRequest'
+      responses:
+        '200':
+          description: Рейс загружен сотрудником авиакомпании
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Операция разрешена строго роли airline_staff
+
+  /api/v1/flights/import:
+    post:
+      tags:
+        - Приём расписания
+      summary: Массовая загрузка расписания рейсов (строго сотрудник авиакомпании)
+      description: |-
+        Доступ: **строго `Bearer <token>` роли `airline_staff`**. Принимает массив рейсов JSON и выполняет batch upsert в `data.flights`.
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [flights]
+              properties:
+                flights:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/IngestFlightRequest'
+      responses:
+        '200':
+          description: Расписание загружено сотрудником авиакомпании
+        '403':
+          description: Операция разрешена строго роли airline_staff
+
   /api/v1/integrations/dcs/flights:
     post:
       tags:
         - Приём расписания
-      summary: Принять один рейс из расписания DCS
+      summary: Загрузить один рейс в расписание (строго airline_staff)
       description: |-
-        Выполняет идемпотентный UPSERT рейса в таблицу `dcs_flights` по натуральному ключу `(flight_number, flight_date)`.
+        Выполняет идемпотентный UPSERT рейса в таблицу `data.flights`. Доступ строго `Bearer <token>` роли `airline_staff`.
+      security:
+        - BearerAuth: []
       operationId: ingestFlight
       requestBody:
         required: true

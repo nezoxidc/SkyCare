@@ -1,0 +1,94 @@
+<mxfile host="app.diagrams.net" agent="SkyCare">
+  <diagram name="C1. Контекст" id="TVJTSwDmIBuesZuRQG31">
+    <mxGraphModel dx="1385" dy="676" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1169" pageHeight="826" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="pg1-1" parent="1" style="text;html=1;align=left;verticalAlign=middle;fontSize=16;fontStyle=1;" value="SkyCare · C1 — диаграмма контекста системы&lt;div style=&quot;font-size:12px;font-weight:normal;margin-top:4px&quot;&gt;Услуги по ФАП-82 при задержке рейса по скану посадочного талона (BCBP). Пользователи — сверху, внешние системы — по периметру.&lt;/div&gt;" vertex="1">
+          <mxGeometry height="60" width="1200" x="120" y="30" as="geometry" />
+        </mxCell>
+        <mxCell id="pg1-2" parent="1" style="rounded=1;arcSize=10;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacing=8;fontSize=12;shadow=0;fillColor=#0B3C5D;strokeColor=#07293F;fontColor=#FFFFFF;" value="&lt;b&gt;Пассажир задержанного рейса&lt;/b&gt;&lt;div style=&quot;font-size:10px;margin-top:3px;opacity:0.85&quot;&gt;[Пользователь]&lt;/div&gt;&lt;div style=&quot;font-size:11px;margin-top:6px&quot;&gt;Ждёт вылет в аэропорту&lt;/div&gt;" vertex="1">
+          <mxGeometry height="130" width="240" x="610" y="310" as="geometry" />
+        </mxCell>
+        <mxCell id="pg1-3" parent="1" style="rounded=1;arcSize=10;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacing=8;fontSize=12;shadow=0;fillColor=#0B3C5D;strokeColor=#07293F;fontColor=#FFFFFF;" value="&lt;b&gt;Сотрудник наземной службы&lt;/b&gt;&lt;div style=&quot;font-size:10px;margin-top:3px;opacity:0.85&quot;&gt;[Пользователь]&lt;/div&gt;&lt;div style=&quot;font-size:11px;margin-top:6px&quot;&gt;Авиакомпания: загрузка рейсов, задержки и учёт&lt;/div&gt;" vertex="1">
+          <mxGeometry height="130" width="240" x="950" y="310" as="geometry" />
+        </mxCell>
+        <mxCell id="pg1-7" parent="1" style="rounded=1;arcSize=10;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacing=8;fontSize=12;shadow=0;fillColor=#1168BD;strokeColor=#0B4884;fontColor=#FFFFFF;" value="&lt;b&gt;SkyCare&lt;/b&gt;&lt;div style=&quot;font-size:10px;margin-top:3px;opacity:0.85&quot;&gt;[Программная система]&lt;/div&gt;&lt;div style=&quot;font-size:11px;margin-top:6px&quot;&gt;По штрихкоду посадочного талона проверяет право пассажира по ФАП-82 и оформляет отель, трансфер и хранение багажа&lt;/div&gt;" vertex="1">
+          <mxGeometry height="170" width="440" x="660" y="620" as="geometry" />
+        </mxCell>
+        <mxCell id="pg1-9" parent="1" style="rounded=1;arcSize=10;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacing=8;fontSize=12;shadow=0;fillColor=#5E7D96;strokeColor=#46617A;fontColor=#FFFFFF;dashed=1;dashPattern=8 6;strokeWidth=2;" value="&lt;b&gt;PMS отеля&lt;/b&gt;&lt;div style=&quot;font-size:10px;margin-top:3px;opacity:0.85&quot;&gt;[Внешняя система · после MVP]&lt;/div&gt;&lt;div style=&quot;font-size:11px;margin-top:6px&quot;&gt;Статус номеров и бронирования&lt;/div&gt;" vertex="1">
+          <mxGeometry height="120" width="280" x="1330" y="560" as="geometry" />
+        </mxCell>
+        <mxCell id="pg1-10" parent="1" style="rounded=1;arcSize=10;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacing=8;fontSize=12;shadow=0;fillColor=#5E7D96;strokeColor=#46617A;fontColor=#FFFFFF;dashed=1;dashPattern=8 6;strokeWidth=2;" value="&lt;b&gt;Система трансферной компании&lt;/b&gt;&lt;div style=&quot;font-size:10px;margin-top:3px;opacity:0.85&quot;&gt;[Внешняя система · план]&lt;/div&gt;&lt;div style=&quot;font-size:11px;margin-top:6px&quot;&gt;Диспетчерская: заказы и расписание&lt;/div&gt;" vertex="1">
+          <mxGeometry height="120" width="280" x="1330" y="710" as="geometry" />
+        </mxCell>
+        <mxCell id="pg1-11" parent="1" style="rounded=1;arcSize=10;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacing=8;fontSize=12;shadow=0;fillColor=#5E7D96;strokeColor=#46617A;fontColor=#FFFFFF;dashed=1;dashPattern=8 6;strokeWidth=2;" value="&lt;b&gt;Шлюз SMS / push&lt;/b&gt;&lt;div style=&quot;font-size:10px;margin-top:3px;opacity:0.85&quot;&gt;[Внешняя система · позже]&lt;/div&gt;&lt;div style=&quot;font-size:11px;margin-top:6px&quot;&gt;Уведомления пассажиру&lt;/div&gt;" vertex="1">
+          <mxGeometry height="110" width="280" x="130" y="565" as="geometry" />
+        </mxCell>
+        <mxCell id="pg1-12" edge="1" parent="1" source="pg1-2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;exitX=0.5;exitY=1;exitDx=0;exitDy=0;" target="pg1-7" value="Сканирует посадочный талон,&lt;br&gt;видит положенные услуги&lt;div style=&quot;font-size:10px;opacity:0.8&quot;&gt;Терминал или веб · HTTPS&lt;/div&gt;">
+          <mxGeometry relative="1" x="-0.5833" as="geometry">
+            <mxPoint as="offset" />
+            <Array as="points">
+              <mxPoint x="730" y="525" />
+              <mxPoint x="780" y="525" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="pg1-13" edge="1" parent="1" source="pg1-3" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;" target="pg1-7" value="Загружает данные о рейсах,&lt;br&gt;вводит время задержки, смотрит журнал&lt;div style=&quot;font-size:10px;opacity:0.8&quot;&gt;Веб · HTTPS (строго airline_staff)&lt;/div&gt;">
+          <mxGeometry relative="1" x="-0.6" as="geometry">
+            <mxPoint as="offset" />
+            <Array as="points">
+              <mxPoint x="1070" y="525" />
+              <mxPoint x="1010" y="525" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="pg1-18" edge="1" parent="1" source="pg1-7" style="endArrow=blockThin;endFill=1;html=1;rounded=0;strokeColor=#7E93A8;strokeWidth=1.5;fontSize=11;labelBackgroundColor=none;verticalAlign=middle;align=center;dashed=1;dashPattern=6 5;exitX=1;exitY=0.25;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;curved=0;" target="pg1-9" value="Бронирует номер,&lt;br&gt;читает статус номеров&lt;div style=&quot;font-size:10px;opacity:0.8&quot;&gt;REST / HTTPS&lt;/div&gt;">
+          <mxGeometry relative="1" x="0.292" y="30" as="geometry">
+            <mxPoint as="offset" />
+            <Array as="points">
+              <mxPoint x="1230" y="662.5" />
+              <mxPoint x="1230" y="620" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="pg1-19" edge="1" parent="1" source="pg1-7" style="endArrow=blockThin;endFill=1;html=1;rounded=0;strokeColor=#7E93A8;strokeWidth=1.5;fontSize=11;labelBackgroundColor=none;verticalAlign=middle;align=center;dashed=1;dashPattern=6 5;exitX=1.002;exitY=0.705;exitDx=0;exitDy=0;entryX=0.003;entryY=0.585;entryDx=0;entryDy=0;curved=0;entryPerimeter=0;exitPerimeter=0;" target="pg1-10" value="Передаёт заказ&lt;br&gt;и расписание&lt;div style=&quot;font-size:10px;opacity:0.8&quot;&gt;REST / HTTPS&lt;/div&gt;">
+          <mxGeometry relative="1" x="0.1788" y="-30" as="geometry">
+            <mxPoint as="offset" />
+            <Array as="points">
+              <mxPoint x="1230" y="740" />
+              <mxPoint x="1230" y="780" />
+            </Array>
+            <mxPoint x="1130" y="740" as="sourcePoint" />
+            <mxPoint x="1360" y="779.9599999999998" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="pg1-20" edge="1" parent="1" source="pg1-7" style="endArrow=blockThin;endFill=1;html=1;rounded=0;strokeColor=#7E93A8;strokeWidth=1.5;fontSize=11;labelBackgroundColor=none;verticalAlign=middle;align=center;dashed=1;dashPattern=6 5;exitX=0;exitY=0.25;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;curved=0;" target="pg1-11" value="Отправляет уведомление&lt;div style=&quot;font-size:10px;opacity:0.8&quot;&gt;HTTPS&lt;/div&gt;">
+          <mxGeometry relative="1" x="-0.0906" y="10" as="geometry">
+            <mxPoint as="offset" />
+            <Array as="points">
+              <mxPoint x="500" y="662.5" />
+              <mxPoint x="500" y="620" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="3nOQn6YO2Oe_anAK-NmJ-1" parent="1" style="rounded=1;arcSize=10;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacing=8;fontSize=12;shadow=0;fillColor=#5E7D96;strokeColor=#46617A;fontColor=#FFFFFF;dashed=1;dashPattern=8 6;strokeWidth=2;" value="&lt;b&gt;Эмулятор DCS&lt;/b&gt;&lt;div style=&quot;font-size:10px;margin-top:3px;opacity:0.85&quot;&gt;[External Software System]&lt;/div&gt;&lt;div style=&quot;margin-top: 6px;&quot;&gt;&lt;font style=&quot;font-size: 11px;&quot;&gt;Зарегистрированные пассажиры и посадочные талоны (BCBP)&lt;/font&gt;&lt;/div&gt;" vertex="1">
+          <mxGeometry height="110" width="280" x="130" y="710" as="geometry" />
+        </mxCell>
+        <mxCell id="xX0AkQx_Y5bV3RKmTwex-1" edge="1" parent="1" source="3nOQn6YO2Oe_anAK-NmJ-1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;entryX=-0.004;entryY=0.69;entryDx=0;entryDy=0;entryPerimeter=0;defaultLabelBackgroundColor=page;labelPadding=0 4;strokeColor=#7E93A8;" target="pg1-7">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="500" y="765" />
+              <mxPoint x="500" y="737.3" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="1OJCrs1vmKOebe3NT_FO-1" connectable="0" parent="xX0AkQx_Y5bV3RKmTwex-1" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];inheritText=1;defaultLabelBackgroundColor=page;labelPadding=0 4;" value="Посадочные талоны (JSON)" vertex="1">
+          <mxGeometry relative="1" x="0.0246" y="-1" as="geometry">
+            <mxPoint x="12" y="32" as="offset" />
+          </mxGeometry>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

@@ -30,19 +30,11 @@
         <span class="nav-count" id="count-dcs">0</span>
       </button>
 
-      <div class="nav-section-title">Внешние партнёры</div>
-      <button class="nav-btn" data-tab="board" type="button">
-        <span class="nav-label">
-          <span>Онлайн-табло</span>
-          <span class="nav-sub">Задержки рейсов</span>
-        </span>
-        <span class="nav-count" id="count-board">0</span>
-      </button>
-
+      <div class="nav-section-title">Внешние партнёры (C4 / C2)</div>
       <button class="nav-btn" data-tab="pms" type="button">
         <span class="nav-label">
           <span>Система отеля (PMS)</span>
-          <span class="nav-sub">Квоты и брони</span>
+          <span class="nav-sub">Квоты и брони · после MVP</span>
         </span>
         <span class="nav-count" id="count-pms">0</span>
       </button>
@@ -50,9 +42,17 @@
       <button class="nav-btn" data-tab="transfer" type="button">
         <span class="nav-label">
           <span>Служба трансфера</span>
-          <span class="nav-sub">Подача машин</span>
+          <span class="nav-sub">Заказы и подача · план</span>
         </span>
         <span class="nav-count" id="count-transfer">0</span>
+      </button>
+
+      <button class="nav-btn" data-tab="notifications" type="button">
+        <span class="nav-label">
+          <span>Шлюз SMS / push</span>
+          <span class="nav-sub">Уведомления · позже</span>
+        </span>
+        <span class="nav-count" id="count-notif">0</span>
       </button>
 
       <div class="nav-section-title">Отладка</div>
@@ -76,75 +76,46 @@
   </aside>
 
   <main class="main">
-    <!-- TAB 1: AIRPORT BOARD -->
-    <section class="tab-panel" id="tab-board">
+    <!-- TAB 1: SMS / PUSH GATEWAY (C4/C2) -->
+    <section class="tab-panel" id="tab-notifications">
       <div class="topbar">
         <div>
-          <h1 class="page-title">Эмулятор онлайн-табло аэропорта</h1>
-          <p class="page-desc">Имитирует систему авиакомпании / табло вылетов: отдаёт время и причину задержки рейсов по запросу бэкенда.</p>
+          <h1 class="page-title">Шлюз SMS / push уведомлений</h1>
+          <p class="page-desc">Внешняя система из схем C4 / C2: приём уведомлений от SkyCare Backend для информирования пассажира о задержке и оформленных услугах.</p>
         </div>
         <div class="topbar-actions">
-          <label class="toggle" id="wrap-board-unavail">
-            <input type="checkbox" id="toggle-board-unavail">
+          <label class="toggle" id="wrap-notif-unavail">
+            <input type="checkbox" id="toggle-notif-unavail">
             <span>Симулировать сбой (503)</span>
           </label>
-        </div>
-      </div>
-
-      <div class="card">
-        <div class="card-header">
-          <h2 class="card-title">Табло рейсов</h2>
-          <span class="mono" style="color:var(--muted)">GET /api/board/flights/{flight_number}</span>
-        </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Рейс</th>
-                <th>Маршрут</th>
-                <th>План → Факт</th>
-                <th>Задержка</th>
-                <th>Статус и причина</th>
-                <th>Действия</th>
-              </tr>
-            </thead>
-            <tbody id="board-flights-body"></tbody>
-          </table>
         </div>
       </div>
 
       <div class="grid-2">
         <div class="card">
           <div class="card-header">
-            <h2 class="card-title">Задать задержку рейса</h2>
+            <h2 class="card-title">Тестовая отправка уведомления</h2>
+            <span class="mono" style="color:var(--muted)">POST /api/notifications/send</span>
           </div>
           <div class="card-body">
-            <form id="form-delay" class="form-grid">
+            <form id="form-notif" class="form-grid">
               <div class="field">
-                <label for="delay-flight">Рейс</label>
-                <select id="delay-flight" required></select>
-              </div>
-              <div class="field">
-                <label for="delay-hours">Задержка (часов)</label>
-                <input id="delay-hours" type="number" step="0.5" min="0" max="48" value="5" required>
-              </div>
-              <div class="field">
-                <label for="delay-reason-code">Код причины</label>
-                <select id="delay-reason-code">
-                  <option value="WEATHER">Метеоусловия</option>
-                  <option value="TECHNICAL">Техническая причина</option>
-                  <option value="LATE_AIRCRAFT">Позднее прибытие ВС</option>
-                  <option value="CREW">Экипаж</option>
-                  <option value="AIRSPACE">Ограничения ВП</option>
-                  <option value="OTHER">Иная причина</option>
+                <label for="notif-channel">Канал</label>
+                <select id="notif-channel">
+                  <option value="sms">SMS</option>
+                  <option value="push">Push</option>
                 </select>
               </div>
+              <div class="field">
+                <label for="notif-recipient">Получатель</label>
+                <input id="notif-recipient" type="text" value="+79991234567" required>
+              </div>
               <div class="field" style="grid-column: 1 / -1;">
-                <label for="delay-reason-text">Комментарий причины (необязательно)</label>
-                <input id="delay-reason-text" type="text" placeholder="Если пусто — подставится стандартное описание">
+                <label for="notif-message">Текст уведомления</label>
+                <input id="notif-message" type="text" value="Ваш рейс задержан. Отель и трансфер доступны в SkyCare." required>
               </div>
               <div class="field">
-                <button class="btn btn-primary" type="submit">Применить задержку</button>
+                <button class="btn btn-primary" type="submit">Отправить уведомление</button>
               </div>
             </form>
           </div>
@@ -152,30 +123,23 @@
 
         <div class="card">
           <div class="card-header">
-            <h2 class="card-title">Добавить рейс на табло</h2>
+            <h2 class="card-title">Журнал доставленных уведомлений</h2>
+            <span class="mono" style="color:var(--muted)">GET /api/notifications</span>
           </div>
-          <div class="card-body">
-            <form id="form-new-flight" class="form-grid">
-              <div class="field">
-                <label for="nf-number">Номер рейса</label>
-                <input id="nf-number" type="text" placeholder="SU-555" required>
-              </div>
-              <div class="field">
-                <label for="nf-origin">Откуда (IATA)</label>
-                <input id="nf-origin" type="text" value="LED" maxlength="3" required>
-              </div>
-              <div class="field">
-                <label for="nf-dest">Куда (IATA)</label>
-                <input id="nf-dest" type="text" value="SVO" maxlength="3" required>
-              </div>
-              <div class="field">
-                <label for="nf-dep">Плановый вылет</label>
-                <input id="nf-dep" type="datetime-local" value="2026-10-20T18:00" required>
-              </div>
-              <div class="field">
-                <button class="btn" type="submit">Добавить на табло</button>
-              </div>
-            </form>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>ID / Канал</th>
+                  <th>Получатель</th>
+                  <th>Сообщение</th>
+                  <th>Время</th>
+                </tr>
+              </thead>
+              <tbody id="notif-body">
+                <tr><td colspan="4" class="empty-state">Уведомлений пока нет</td></tr>
+              </tbody>
+            </table>
           </div>
         </div>
       </div>
@@ -258,14 +222,15 @@
       <div class="topbar">
         <div>
           <h1 class="page-title">Журнал входящих HTTP-запросов</h1>
-          <p class="page-desc">В реальном времени фиксирует все обращения к эмуляторам табло, PMS и трансфера.</p>
+          <p class="page-desc">В реальном времени фиксирует все обращения к эмуляторам DCS, PMS, трансфера и шлюза SMS/push.</p>
         </div>
         <div class="topbar-actions">
           <select id="log-filter" class="btn">
             <option value="">Все системы</option>
-            <option value="board">Онлайн-табло (/api/board)</option>
+            <option value="dcs">DCS / Поток S7 (/api/dcs)</option>
             <option value="pms">Отель PMS (/api/pms)</option>
             <option value="transfer">Трансфер (/api/transfer)</option>
+            <option value="notifications">Шлюз SMS / push (/api/notifications)</option>
           </select>
           <button class="btn btn-danger" id="btn-clear-logs" type="button">Очистить журнал</button>
         </div>
@@ -281,7 +246,7 @@
       <div class="topbar">
         <div>
           <h1 class="page-title">Поставщик данных DCS (S7 Airlines)</h1>
-          <p class="page-desc">Имитация системы регистрации авиакомпании: отправка расписания и посадочных талонов в SkyCare Backend (PostgreSQL).</p>
+          <p class="page-desc">Имитация системы регистрации авиакомпании: передача посадочных талонов (регистраций пассажиров) в SkyCare Backend. Расписание рейсов загружает исключительно сотрудник авиакомпании в веб-кабинете.</p>
         </div>
         <div class="topbar-actions">
           <span class="badge badge-muted" id="dcs-backend-badge">Проверка связи с БД…</span>
@@ -335,13 +300,14 @@
             <span class="workflow-idx">02</span>
             <div>
               <div class="workflow-title">
-                <span>Загрузка расписания рейсов</span>
+                <span>Загрузка рейсов сотрудником авиакомпании</span>
                 <span class="badge badge-muted" id="step2-badge">Ожидает</span>
               </div>
-              <div class="workflow-desc">Отправляет 1 000 рейсов в PostgreSQL и синхронизирует 10 примеров S7 на вкладку «Онлайн-табло».</div>
+              <div class="workflow-desc">По архитектуре SkyCare (C4/C2) рейсы заливает <strong>только сотрудник авиакомпании</strong> (<code>airline</code>). Скачайте <code>flights.json</code> или откройте кабинет авиакомпании и подтяните его оттуда.</div>
             </div>
             <div class="workflow-actions">
-              <button class="btn" id="btn-dcs-push-flights" type="button">Отправить расписание</button>
+              <a class="btn" href="/api/dcs/dataset/flights.json" download="flights.json" style="text-decoration:none">Скачать flights.json</a>
+              <a class="btn btn-navy" href="http://localhost:8082/" target="_blank" rel="noopener" style="text-decoration:none">Кабинет авиакомпании ↗</a>
             </div>
           </div>
 

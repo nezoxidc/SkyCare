@@ -11,7 +11,7 @@ SkyCare/
 ├── backend/              # Java 21 / Spring Boot 3 REST API + PostgreSQL (data.*, dictionaries.*)
 ├── frontend/             # Веб-платформа (SPA + Nginx) с личными кабинетами и интеграцией API
 ├── emulators/            # FastAPI-эмуляторы внешних систем (S7 DCS, табло, PMS отеля, трансфер)
-├── docs/                 # OpenAPI 3.0.3 YAML спецификации DCS Ingest и эмуляторов
+├── docs/                 # OpenAPI 3.0.3 YAML спецификации и диаграммы C4/C2 (docs/architecture/)
 ├── docker-compose.yml    # Единый стек: backend + emulators + frontend
 ├── .env.example          # Шаблон параметров подключения к PostgreSQL (секреты не хранятся в git)
 └── .github/workflows/    # CI (Docker Compose, Maven tests, pytest) и manual deploy
@@ -23,8 +23,8 @@ SkyCare/
 
 | Компонент | Технологии | Порт | Назначение |
 | :--- | :--- | :---: | :--- |
-| **Backend** ([`backend/`](backend/README.md)) | Java 21, Spring Boot 3.3, Spring JDBC, PostgreSQL 16, Springdoc OpenAPI | `8080` | Расчёт прав ФАП-82, сканирование BCBP, приём DCS (`/api/v1/integrations/dcs/*`), табло рейсов, журнал и отчёты операций |
-| **Emulators** ([`emulators/`](emulators/README.md)) | Python 3.12, FastAPI, Uvicorn, httpx, Pydantic | `8081` | Генератор датасета S7 (100 000 пассажиров, 9 000 рейсов, ~37 700 регистраций), потоковая отправка, нагрузочный тест, эмуляторы табло/PMS/трансфера |
+| **Backend** ([`backend/`](backend/README.md)) | Java 21, Spring Boot 3.3, Spring JDBC, PostgreSQL 16, Springdoc OpenAPI | `8080` | Расчёт прав ФАП-82, сканирование BCBP, загрузка рейсов и задержек (строго `airline_staff`), приём посадочных DCS, журнал и отчёты |
+| **Emulators** ([`emulators/`](emulators/README.md)) | Python 3.12, FastAPI, Uvicorn, httpx, Pydantic | `8081` | Внешние системы из C4/C2: DCS (100k пассажиров, поток посадочных), PMS отеля, служба трансфера, шлюз SMS/push |
 | **Frontend** ([`frontend/`](frontend/README.md)) | HTML5/CSS3/ES6+ SPA, Nginx 1.27 | `8082` | Кабинет пассажира по посадочному талону и рабочие места персонала (админ, авиакомпания, отель, водитель, камера хранения) |
 | **Database** | PostgreSQL 16 (схемы `data` и `dictionaries`) | из `.env` | Хранение рейсов, задержек, пассажиров, посадочных талонов, броней отелей, трансферов и ячеек хранения |
 
@@ -50,9 +50,9 @@ docker compose up -d --build
 - **Веб-платформа SkyCare:** `http://localhost:8082/`
 - **Backend Swagger UI:** `http://localhost:8080/swagger-ui.html`
 - **Проверка подключения к БД:** `http://localhost:8080/health/db`
-- **Панель эмуляторов (S7 DCS / Табло / PMS / Трансфер):** `http://localhost:8081/`
+- **Панель эмуляторов (DCS / PMS / Трансфер / SMS-push):** `http://localhost:8081/`
 - **Swagger эмуляторов:** `http://localhost:8081/docs`
-- **OpenAPI YAML спецификации:** [`docs/skycare-dcs-ingest-openapi.yaml`](docs/skycare-dcs-ingest-openapi.yaml), [`docs/skycare-emulators-openapi.yaml`](docs/skycare-emulators-openapi.yaml)
+- **OpenAPI YAML и C4/C2 диаграммы:** [`docs/skycare-dcs-ingest-openapi.yaml`](docs/skycare-dcs-ingest-openapi.yaml), [`docs/skycare-emulators-openapi.yaml`](docs/skycare-emulators-openapi.yaml), [`docs/architecture/SkyCare_C4_context.drawio`](docs/architecture/SkyCare_C4_context.drawio), [`docs/architecture/SkyCare_C2_container.drawio`](docs/architecture/SkyCare_C2_container.drawio)
 
 ---
 
@@ -62,8 +62,8 @@ docker compose up -d --build
 
 | Логин | Роль | Назначение |
 | :--- | :--- | :--- |
-| `admin` | `admin` | Сводка из PostgreSQL, рейсы, партнёры, журнал операций, настройки ФАП-82 |
-| `airline` | `airline_staff` | Управление задержками рейсов |
+| `admin` | `admin` | Сводка из PostgreSQL, просмотр рейсов (read-only), партнёры, журнал операций, настройки ФАП-82 |
+| `airline` | `airline_staff` | **Единственная роль с правом загрузки рейсов (`POST /api/v1/flights`, `/import`) и ввода задержек** |
 | `hotel` | `hotel` (`HT-01`) | Заселение пассажиров и квоты отеля |
 | `driver` | `driver` (`TR-01`) | Проверка QR и посадка на трансфер |
 | `storage` | `storage` (`ST-01`) | Камера хранения багажа |
@@ -77,7 +77,7 @@ docker compose up -d --build
 Все автотесты изолированы от живой БД и фиксированных демо-данных:
 
 ```bash
-# Backend (53 unit / architecture / Spring Boot теста)
+# Backend (54 unit / architecture / Spring Boot теста)
 cd backend && mvn test
 
 # Emulators (7 pytest тестов API и DCS)

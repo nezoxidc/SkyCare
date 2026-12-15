@@ -71,19 +71,14 @@ public class DcsIngestService {
     public StoredCheckIn ingestCheckIn(IngestCheckIn checkIn) {
         validateCheckIn(checkIn);
 
-        long flightId;
-        if (checkIn.flight() != null) {
-            validateFlight(checkIn.flight());
-            flightId = repo.upsertFlight(checkIn.flight());
-            syncCoreFlight(checkIn.flight());
-        } else {
-            flightId = repo.findFlightId(checkIn.flightNumber(), checkIn.flightDate())
-                    .orElseThrow(() -> new AppException(
-                            ErrorCode.FLIGHT_NOT_FOUND,
-                            "Рейс " + checkIn.flightNumber() + " на " + checkIn.flightDate()
-                                    + " не найден в расписании DCS",
-                            Map.of("flight_number", checkIn.flightNumber(), "flight_date", checkIn.flightDate().toString())));
-        }
+        // Правило архитектуры: данные о рейсах загружает исключительно сотрудник авиакомпании.
+        // DCS не создаёт и не изменяет рейсы — только привязывает посадочный талон к уже существующему рейсу.
+        long flightId = resolveExistingFlightId(checkIn.flightNumber(), checkIn.flightDate())
+                .orElseThrow(() -> new AppException(
+                        ErrorCode.FLIGHT_NOT_FOUND,
+                        "Рейс " + checkIn.flightNumber() + " на " + checkIn.flightDate()
+                                + " не найден в системе. Данные о рейсах загружает исключительно сотрудник авиакомпании.",
+                        Map.of("flight_number", checkIn.flightNumber(), "flight_date", checkIn.flightDate().toString())));
 
         long passengerId = repo.upsertPassenger(checkIn.passenger());
         Optional<StoredCheckIn> inserted = repo.insertCheckInIfAbsent(flightId, passengerId, checkIn);
@@ -106,6 +101,23 @@ public class DcsIngestService {
                 true,
                 stored.provider()));
         return stored;
+    }
+
+    private Optional<Long> resolveExistingFlightId(String flightNumber, LocalDate flightDate) {
+        Optional<Long> existing = repo.findFlightId(flightNumber, flightDate);
+        if (existing.isPresent()) {
+            return existing;
+        }
+        // В in-memory режиме (без PostgreSQL) рейсы, загруженные сотрудником авиакомпании через FlightService,
+        // лежат в FlightRepository — синхронизируем только уже существующий там рейс.
+        Optional<Flight> core = flights.findByNumberAndDate(null, flightNumber, flightDate);
+        if (core.isEmpty()) {
+            return Optional.empty();
+        }
+        Flight f = core.get();
+        return Optional.of(repo.upsertFlight(new IngestFlight(
+                f.flightNumber(), f.carrier(), f.flightDate(), f.origin(), f.destination(),
+                f.scheduledDeparture(), f.actualDeparture(), null, 180, f.status().value())));
     }
 
     public BatchSummary ingestCheckInsBatch(List<IngestCheckIn> items) {

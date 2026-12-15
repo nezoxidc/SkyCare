@@ -13,10 +13,10 @@ from typing import Any
 
 import httpx
 from fastapi import APIRouter
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from app.schemas import CreateFlightRequest
-from app.store import DomainError, store
+from app.store import DomainError
 
 router = APIRouter(prefix="/api/dcs", tags=["4. Поставщик данных DCS (S7)"])
 
@@ -37,9 +37,8 @@ class GenerateDatasetRequest(BaseModel):
 
 class PushFlightsRequest(BaseModel):
     target_url: str = Field(default_factory=lambda: DEFAULT_BACKEND_URL)
-    api_key: str = Field(default_factory=lambda: DEFAULT_API_KEY)
+    airline_token: str | None = None
     limit: int = Field(default=1000, ge=1, le=10_000)
-    sync_to_board: bool = True
 
 
 class StreamStartRequest(BaseModel):
@@ -213,46 +212,57 @@ async def generate_dataset(req: GenerateDatasetRequest) -> dict[str, Any]:
     return {"status": "generated", "seed": actual_seed, "dataset": meta}
 
 
-@router.post("/push/flights", summary="Отправить готовое расписание рейсов S7 в SkyCare Backend")
+@router.get("/dataset/flights", summary="Получить сгенерированные рейсы (для импорта сотрудником авиакомпании)")
+def dataset_flights(limit: int = 200) -> dict[str, Any]:
+    p = GEN_DIR / "flights.json"
+    if not p.exists():
+        raise DomainError(404, "DATASET_NOT_GENERATED", "Сначала сгенерируйте датасет (POST /api/dcs/dataset/generate)")
+    all_flights = json.loads(p.read_text(encoding="utf-8"))
+    safe_limit = max(1, min(limit, 5000))
+    return {
+        "total": len(all_flights),
+        "returned": min(len(all_flights), safe_limit),
+        "flights": all_flights[:safe_limit],
+    }
+
+
+@router.get("/dataset/flights.json", summary="Скачать файл flights.json для загрузки сотрудником авиакомпании")
+def download_flights_json() -> FileResponse:
+    p = GEN_DIR / "flights.json"
+    if not p.exists():
+        raise DomainError(404, "DATASET_NOT_GENERATED", "Сначала сгенерируйте датасет (POST /api/dcs/dataset/generate)")
+    return FileResponse(p, media_type="application/json", filename="flights.json")
+
+
+@router.post("/push/flights", summary="Загрузить расписание рейсов в SkyCare (требуется токен сотрудника авиакомпании)")
 async def push_flights(req: PushFlightsRequest) -> dict[str, Any]:
+    if not req.airline_token:
+        raise DomainError(
+            403,
+            "AIRLINE_STAFF_REQUIRED",
+            "По архитектуре SkyCare (C4/C2) загружать рейсы может исключительно сотрудник авиакомпании (роль airline_staff). Используйте кабинет авиакомпании на http://localhost:8082/ или передайте airline_token.",
+        )
     p = GEN_DIR / "flights.json"
     if not p.exists():
         raise DomainError(404, "DATASET_NOT_GENERATED", "Сначала сгенерируйте датасет (POST /api/dcs/dataset/generate)")
     flights = json.loads(p.read_text(encoding="utf-8"))[: req.limit]
     saved = 0
-    board_added = 0
     t0 = time.perf_counter()
     async with httpx.AsyncClient(timeout=30.0, trust_env=False) as client:
         for i in range(0, len(flights), 500):
             chunk = flights[i : i + 500]
             r = await client.post(
-                f"{req.target_url.rstrip('/')}/api/v1/integrations/dcs/flights/batch",
+                f"{req.target_url.rstrip('/')}/api/v1/flights/import",
                 json={"flights": chunk},
-                headers={"X-Api-Key": req.api_key, "Content-Type": "application/json"},
+                headers={"Authorization": f"Bearer {req.airline_token}", "Content-Type": "application/json"},
             )
             if r.status_code != 200:
-                raise DomainError(502, "BACKEND_ERROR", f"SkyCare Backend вернул HTTP {r.status_code}: {r.text[:300]}")
-            saved += r.json().get("saved_count", len(chunk))
-
-    if req.sync_to_board:
-        for f in flights[:10]:
-            try:
-                store.create_flight(
-                    CreateFlightRequest(
-                        flight_number=f["flight_number"],
-                        origin=f["origin"],
-                        destination=f["destination"],
-                        scheduled_departure=datetime.fromisoformat(f["scheduled_departure"]),
-                    )
-                )
-                board_added += 1
-            except Exception:
-                pass
+                raise DomainError(r.status_code, "BACKEND_ERROR", f"SkyCare Backend вернул HTTP {r.status_code}: {r.text[:300]}")
+            saved += r.json().get("imported_count", len(chunk))
 
     return {
-        "status": "pushed",
+        "status": "imported",
         "flights_sent": saved,
-        "board_synced": board_added,
         "elapsed_sec": round(time.perf_counter() - t0, 2),
     }
 
