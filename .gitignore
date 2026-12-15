@@ -1,0 +1,25 @@
+# Локальные секреты и окружение
+.env
+*.local
+
+# Java / Maven (backend)
+backend/target/
+*.class
+*.jar
+*.war
+
+# Python (emulators & issues)
+emulators/.venv/
+emulators/generated/
+emulators/.pytest_cache/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# IDE и ОС
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+*.log

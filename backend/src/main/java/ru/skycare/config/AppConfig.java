@@ -1,0 +1,84 @@
+package ru.skycare.config;
+
+import java.time.Clock;
+import java.time.Duration;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.jdbc.core.JdbcTemplate;
+import ru.skycare.caseflow.application.CaseSettings;
+import ru.skycare.dcs.application.DcsIngestSettings;
+import ru.skycare.dcs.domain.IngestRepository;
+import ru.skycare.dcs.infra.InMemoryIngestRepository;
+import ru.skycare.dcs.infra.JdbcIngestRepository;
+import ru.skycare.entitlement.domain.Rules;
+import ru.skycare.flight.domain.FlightRepository;
+import ru.skycare.flight.infra.InMemoryFlightRepository;
+import ru.skycare.flight.infra.JdbcFlightRepository;
+import ru.skycare.journal.domain.JournalRepository;
+import ru.skycare.journal.infra.InMemoryJournalRepository;
+import ru.skycare.journal.infra.JdbcJournalRepository;
+import ru.skycare.report.domain.OperationsRepository;
+import ru.skycare.report.infra.InMemoryOperationsRepository;
+import ru.skycare.report.infra.JdbcOperationsRepository;
+
+/** Связывает настройки из файла с типами модулей: сами модули про Spring-конфигурацию ничего не знают. */
+@Configuration
+@EnableConfigurationProperties({RulesProperties.class, CaseProperties.class, DcsProperties.class})
+public class AppConfig {
+
+    /** Всё время в приложении берётся из этих часов — так сроки токенов и даты проверяются тестами. */
+    @Bean
+    public Clock clock() {
+        return Clock.systemDefaultZone();
+    }
+
+    @Bean
+    public Rules rules(RulesProperties p) {
+        return new Rules(p.version(), p.hotelDayMinutes(), p.hotelNightMinutes(), p.baggageMinutes(),
+                p.nightStartHour(), p.nightEndHour());
+    }
+
+    @Bean
+    public CaseSettings caseSettings(CaseProperties p) {
+        return new CaseSettings(Duration.ofMinutes(p.tokenTtlMinutes()));
+    }
+
+    @Bean
+    public DcsIngestSettings dcsIngestSettings(DcsProperties p) {
+        return new DcsIngestSettings(p.apiKey());
+    }
+
+    /**
+     * Если подключён PostgreSQL (JdbcTemplate присутствует), сохраняем DCS-данные в БД.
+     * В изолированных мок-тестах без БД автоматически используется InMemoryIngestRepository.
+     */
+    @Bean
+    public IngestRepository ingestRepository(ObjectProvider<JdbcTemplate> jdbcProvider) {
+        JdbcTemplate jdbc = jdbcProvider.getIfAvailable();
+        return jdbc != null ? new JdbcIngestRepository(jdbc) : new InMemoryIngestRepository();
+    }
+
+    /**
+     * При подключённой PostgreSQL табло рейсов работает напрямую с таблицами flights и flight_delays.
+     * В изолированных тестах без БД используется InMemoryFlightRepository.
+     */
+    @Bean
+    public FlightRepository flightRepository(ObjectProvider<JdbcTemplate> jdbcProvider) {
+        JdbcTemplate jdbc = jdbcProvider.getIfAvailable();
+        return jdbc != null ? new JdbcFlightRepository(jdbc) : new InMemoryFlightRepository();
+    }
+
+    @Bean
+    public JournalRepository journalRepository(ObjectProvider<JdbcTemplate> jdbcProvider) {
+        JdbcTemplate jdbc = jdbcProvider.getIfAvailable();
+        return jdbc != null ? new JdbcJournalRepository(jdbc) : new InMemoryJournalRepository();
+    }
+
+    @Bean
+    public OperationsRepository operationsRepository(ObjectProvider<JdbcTemplate> jdbcProvider) {
+        JdbcTemplate jdbc = jdbcProvider.getIfAvailable();
+        return jdbc != null ? new JdbcOperationsRepository(jdbc) : new InMemoryOperationsRepository();
+    }
+}
