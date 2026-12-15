@@ -1,29 +1,54 @@
-services:
-  db:
-    image: postgres:16-alpine
-    environment:
-      POSTGRES_DB: skycare
-      POSTGRES_USER: skycare_user
-      POSTGRES_PASSWORD: ${DB_PASSWORD:-change_me}
-    volumes:
-      - pgdata:/var/lib/postgresql/data
-    restart: unless-stopped
+name: skycare
 
+services:
   backend:
-    image: ghcr.io/nezoxidc/skycare-backend:latest
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: skycare-backend
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-demo}
+      SPRING_DATASOURCE_URL: jdbc:postgresql://${DB_HOST:-localhost}:${DB_PORT:-5432}/${DB_NAME:-skycare}
+      SPRING_DATASOURCE_USERNAME: ${DB_USER:-skycare_user}
+      SPRING_DATASOURCE_PASSWORD: ${DB_PASSWORD:-CHANGE_ME}
+      SPRING_FLYWAY_ENABLED: "false"
+      SKYCARE_DB_AUTO_EXTEND_SCHEMA: ${SKYCARE_DB_AUTO_EXTEND_SCHEMA:-true}
+      SKYCARE_DCS_API_KEY: ${SKYCARE_DCS_API_KEY:-skycare-dcs-demo-key}
     ports:
       - "8080:8080"
-    depends_on:
-      - db
+
+  emulators:
+    build:
+      context: ./emulators
+      dockerfile: Dockerfile
+    container_name: skycare-emulators
     restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      SKYCARE_BACKEND_URL: http://backend:8080
+      SKYCARE_DCS_API_KEY: ${SKYCARE_DCS_API_KEY:-skycare-dcs-demo-key}
+    ports:
+      - "8081:8081"
+    volumes:
+      - skycare_dcs_data:/app/generated
 
   frontend:
-    image: ghcr.io/nezoxidc/skycare-frontend:latest
-    ports:
-      - "80:80"
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    container_name: skycare-frontend
+    restart: unless-stopped
     depends_on:
       - backend
-    restart: unless-stopped
+      - emulators
+    ports:
+      - "${FRONTEND_PORT:-8082}:80"
 
 volumes:
-  pgdata:
+  skycare_dcs_data:

@@ -11,6 +11,7 @@ on:
         options:
           - all
           - backend
+          - emulators
           - frontend
       confirm:
         description: "Введите DEPLOY для подтверждения"
