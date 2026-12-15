@@ -127,7 +127,13 @@ class SpringContextSmokeTest {
         String airlineToken = login("airline");
         String adminToken = login("admin");
         String dcsToken = login("s7dcs");
-        String hotelToken = login("hotel");
+        String terminalToken = login("terminal");
+
+        // Лишние партнёрские учётные записи (hotel/driver/storage) отсутствуют -> 401 UNAUTHORIZED
+        mvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"login\":\"hotel\",\"password\":\"demo\"}"))
+                .andExpect(status().isUnauthorized());
 
         String flightPayload = """
                 {
@@ -155,7 +161,7 @@ class SpringContextSmokeTest {
                 .andExpect(status().isForbidden());
 
         mvc.perform(post("/api/v1/flights")
-                        .header("Authorization", "Bearer " + hotelToken)
+                        .header("Authorization", "Bearer " + terminalToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(flightPayload))
                 .andExpect(status().isForbidden());

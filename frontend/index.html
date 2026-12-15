@@ -1,4 +1,4 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="ru">
 <head>
 <meta charset="utf-8">
@@ -1412,13 +1412,10 @@
     flight_date: '2026-10-20'
   };
 
-  // ONLY staff accounts on login page (passengers enter via boarding pass!)
+  // ONLY 2 staff roles per C4/C2 diagrams: Airline Staff and SkyCare Administrator (passengers enter via boarding pass!)
   const STAFF_ACCOUNTS = [
-    { login: 'admin',   password: 'demo', role: 'admin',         group: 'skycare',  name: 'Администратор SkyCare', sub: 'Полный доступ ко всем модулям', partner_id: null },
-    { login: 'airline', password: 'demo', role: 'airline_staff', group: 'skycare',  name: 'Авиакомпания',          sub: 'Рейсы, ввод задержек, журнал',  partner_id: null },
-    { login: 'hotel',   password: 'demo', role: 'hotel',         group: 'partners', name: 'Отель «Аэро Плаза»',    sub: 'Заселение и квота HT-01',       partner_id: 'HT-01' },
-    { login: 'driver',  password: 'demo', role: 'driver',        group: 'partners', name: 'Водитель трансфера',    sub: 'Посадка на шаттл TR-01',        partner_id: 'TR-01' },
-    { login: 'storage', password: 'demo', role: 'storage',       group: 'partners', name: 'Камера хранения',       sub: 'Ячейки Терминала A · ST-01',    partner_id: 'ST-01' }
+    { login: 'airline', password: 'demo', role: 'airline_staff', group: 'skycare', name: 'Сотрудник авиакомпании', sub: 'Загрузка рейсов, задержки, журнал',       partner_id: null },
+    { login: 'admin',   password: 'demo', role: 'admin',         group: 'skycare', name: 'Администратор SkyCare',  sub: 'Мониторинг БД, журнал, настройки ФАП-82', partner_id: null }
   ];
 
   const SAMPLE_PASSES = [
@@ -1465,8 +1462,8 @@
       activeTab: 'overview',
 
       // Staff login form
-      selectedStaffLogin: 'hotel',
-      loginInput: 'hotel',
+      selectedStaffLogin: 'airline',
+      loginInput: 'airline',
       passInput: 'demo',
       loginError: null,
 
@@ -1931,15 +1928,9 @@
      ========================================================= */
   function staffTabs(role) {
     if (role === 'airline_staff') return [{ id: 'flights', label: 'Рейсы и задержки' }, { id: 'journal', label: 'Журнал операций' }];
-    if (role === 'hotel')   return [{ id: 'hotel', label: 'Ресепшн «Аэро Плаза»' }];
-    if (role === 'driver')  return [{ id: 'driver', label: 'Шаттл TR-01' }];
-    if (role === 'storage') return [{ id: 'storage', label: 'Камера хранения ST-01' }];
     return [
       { id: 'overview', label: 'Обзор' },
       { id: 'flights',  label: 'Рейсы' },
-      { id: 'hotel',    label: 'Отель' },
-      { id: 'driver',   label: 'Трансфер' },
-      { id: 'storage',  label: 'Хранение' },
       { id: 'journal',  label: 'Журнал' },
       { id: 'system',   label: 'Настройки' }
     ];
@@ -1950,10 +1941,15 @@
     if (state.liveMode) {
       try {
         const d = await apiReq('api/v1/auth/login', { method: 'POST', body: { login: cleanLogin, password: pass } });
+        if (d.role !== 'admin' && d.role !== 'airline_staff') {
+          state.loginError = 'Веб-кабинет персонала доступен только администратору SkyCare и сотруднику авиакомпании';
+          render();
+          return;
+        }
         const acc = STAFF_ACCOUNTS.find(a => a.login.toLowerCase() === cleanLogin.toLowerCase()) || { login: cleanLogin, role: d.role, name: d.display_name };
         state.loginError = null;
         state.authToken = d.access_token;
-        state.currentStaff = { ...acc, role: d.role, name: d.display_name || acc.name, partner_id: d.partner_id };
+        state.currentStaff = { ...acc, role: d.role, name: d.display_name || acc.name, partner_id: null };
         state.activeTab = staffTabs(d.role)[0].id;
         state.view = 'staff-app';
         toast(`Live-вход выполнен: ${state.currentStaff.name}`, 'ok');
@@ -2147,138 +2143,6 @@
     if (s.service_type === 'baggage') releaseLocker(s.id);
     addLog('SERVICE_CANCELLED', 'issue', c.flight_number, 'passenger', `Отказ пассажира (${s.service_type}) · ${c.passenger.surname}`);
     toast('Услуга отменена, ресурс возвращён в квоту', 'ok');
-    render();
-  }
-
-  async function verifyPass(raw, serviceType, actor) {
-    if (state.liveMode && state.authToken) {
-      try {
-        const v = await apiReq('api/v1/verify', {
-          method: 'POST',
-          token: state.authToken,
-          body: { barcode: (raw || '').trim(), service_type: serviceType, checkpoint: actor + ':web' }
-        });
-        const fl = v.flight ? upsertFlightFromBackend(v.flight) : null;
-        const srv = v.service ? mapBackendService(v.service) : null;
-        const cRef = srv ? { id: srv.case_id, passenger: v.passenger, flight_number: fl?.flight_number || '' } : null;
-        return { decision: v.decision, code: v.reason_code, message: v.message, passenger: v.passenger, flight: fl, service: srv, c: cRef };
-      } catch (e) {
-        return { decision: 'deny', code: e.code || 'ERROR', message: e.message || 'Ошибка проверки на сервере' };
-      }
-    }
-    const bp = parseBCBP(raw);
-    if (bp.error) return { decision: 'deny', code: 'BCBP_INVALID', message: bp.error };
-    const fl = getFlightNum(bp.flight_number);
-    const c = getCasePass(bp);
-    if (!fl || !c) {
-      addLog('VERIFY_DENY', 'verify', bp.flight_number, actor, `${bp.surname} ${bp.given_name} · CASE_NOT_FOUND`);
-      return { decision: 'deny', code: 'CASE_NOT_FOUND', message: 'Пассажир ещё не оформлял услуги в SkyCare. Попросите отсканировать посадочный на сайте или терминале.', passenger: bp, flight: fl };
-    }
-    const ent = entitlements(fl).items.find(i => i.service_type === serviceType);
-    const srv = latestSrv(c, serviceType);
-    if (!srv) {
-      const code = ent && ent.entitled ? 'MANUAL_REQUIRED' : 'NOT_ENTITLED';
-      addLog('VERIFY_DENY', 'verify', fl.flight_number, actor, `${c.passenger.surname} · ${code}`);
-      return {
-        decision: 'deny', code,
-        message: code === 'MANUAL_REQUIRED' ? 'Услуга положена по ФАП-82, но пассажир ещё не нажал «Оформить».' : 'По текущей задержке рейса эта услуга не положена.',
-        passenger: c.passenger, flight: fl, c
-      };
-    }
-    if (srv.status === 'issued') {
-      addLog('VERIFY_ALLOW', 'verify', fl.flight_number, actor, `${c.passenger.surname} · ${srv.reference}`);
-      return { decision: 'allow', code: 'OK', message: `Бронь ${srv.reference} действительна и ещё не использована.`, passenger: c.passenger, flight: fl, service: srv, c };
-    }
-    if (srv.status === 'redeemed') {
-      if (serviceType === 'baggage') {
-        addLog('VERIFY_ALLOW', 'verify', fl.flight_number, actor, `${c.passenger.surname} · READY_FOR_PICKUP`);
-        return { decision: 'allow', code: 'READY_FOR_PICKUP', message: `Багаж находится в ячейке ${srv.locker_code} и готов к выдаче пассажиру.`, passenger: c.passenger, flight: fl, service: srv, c };
-      }
-      addLog('VERIFY_DENY', 'verify', fl.flight_number, actor, `${c.passenger.surname} · ALREADY_REDEEMED`);
-      return { decision: 'deny', code: 'ALREADY_REDEEMED', message: `Услуга уже была оказана сегодня в ${srv.redeemed_at}. Повторная выдача по этому посадочному заблокирована.`, passenger: c.passenger, flight: fl, service: srv, c };
-    }
-    if (srv.status === 'completed') {
-      addLog('VERIFY_DENY', 'verify', fl.flight_number, actor, `${c.passenger.surname} · ALREADY_COMPLETED`);
-      return { decision: 'deny', code: 'ALREADY_COMPLETED', message: `Услуга полностью закрыта в ${srv.completed_at}.`, passenger: c.passenger, flight: fl, service: srv, c };
-    }
-    if (srv.status === 'cancelled') {
-      addLog('VERIFY_DENY', 'verify', fl.flight_number, actor, `${c.passenger.surname} · SERVICE_CANCELLED`);
-      return { decision: 'deny', code: 'SERVICE_CANCELLED', message: srv.reason_code === 'DELAY_REDUCED' ? 'Бронь снята автоматически после сокращения задержки рейса.' : 'Пассажир сам отказался от услуги.', passenger: c.passenger, flight: fl, service: srv, c };
-    }
-    addLog('VERIFY_DENY', 'verify', fl.flight_number, actor, `${c.passenger.surname} · MANUAL_REQUIRED`);
-    return { decision: 'deny', code: 'MANUAL_REQUIRED', message: 'Квота была исчерпана — требуется ручное согласование представителя авиакомпании.', passenger: c.passenger, flight: fl, service: srv, c };
-  }
-
-  async function redeemSrv(cid, sid, actor, desc) {
-    if (state.liveMode && state.authToken) {
-      try {
-        const srv = await apiReq(`api/v1/services/${sid}/redeem`, { method: 'POST', token: state.authToken, body: { checkpoint: actor + ':web' } });
-        toast(`Подтверждено на сервере: ${desc}`, 'ok');
-        await syncStaffData();
-        return mapBackendService(srv);
-      } catch (e) {
-        toast(e.message || 'Ошибка погашения услуги', 'err');
-        return null;
-      }
-    }
-    const c = getCaseId(cid);
-    const s = c && c.services.find(x => x.id === sid);
-    if (!s || s.status !== 'issued') return null;
-    s.status = 'redeemed';
-    s.redeemed_at = nowHHMM();
-    addLog('SERVICE_REDEEMED', 'verify', c.flight_number, actor, `${desc} · ${c.passenger.surname} ${c.passenger.given_name}`);
-    toast(`${c.passenger.surname} ${c.passenger.given_name}: ${desc}`, 'ok');
-    return s;
-  }
-
-  async function completeSrv(cid, sid, actor, desc) {
-    if (state.liveMode && state.authToken) {
-      try {
-        const srv = await apiReq(`api/v1/services/${sid}/complete`, { method: 'POST', token: state.authToken });
-        toast(`Закрыто на сервере: ${desc}`, 'ok');
-        await syncStaffData();
-        return mapBackendService(srv);
-      } catch (e) {
-        toast(e.message || 'Ошибка закрытия услуги', 'err');
-        return null;
-      }
-    }
-    const c = getCaseId(cid);
-    const s = c && c.services.find(x => x.id === sid);
-    if (!s || s.status !== 'redeemed') return null;
-    s.status = 'completed';
-    s.completed_at = nowHHMM();
-    if (s.service_type === 'baggage') releaseLocker(s.id);
-    addLog('SERVICE_COMPLETED', 'verify', c.flight_number, actor, `${desc} · ${c.passenger.surname} ${c.passenger.given_name}`);
-    toast(`${c.passenger.surname} ${c.passenger.given_name}: ${desc}`, 'ok');
-    return s;
-  }
-
-  async function changeQuota(delta) {
-    const next = state.hotel.quota_total + delta;
-    if (next < 0) return;
-    if (state.liveMode && state.authToken) {
-      try {
-        const q = await apiReq(`api/v1/hotels/${state.hotel.id}/quota`, {
-          method: 'PUT',
-          token: state.authToken,
-          body: { date: RULES.flight_date, total: next }
-        });
-        state.hotel.quota_total = q.total;
-        state.hotel.quota_booked_server = q.booked;
-        toast(`Квота отеля обновлена на сервере: ${q.total} (занято ${q.booked})`, 'ok');
-        render();
-        return;
-      } catch (e) {
-        toast(e.message || 'Нельзя уменьшить квоту', 'err');
-        return;
-      }
-    }
-    const booked = hotelBooked();
-    if (next < booked) { toast(`Нельзя уменьшить квоту ниже занятых номеров (${booked})`, 'err'); return; }
-    state.hotel.quota_total = next;
-    addLog('QUOTA_UPDATED', 'delay', null, state.currentStaff.login, `Квота «${state.hotel.name}» обновлена: ${next} номеров`);
-    toast(`Квота отеля: ${next} номеров`, 'ok');
     render();
   }
 
@@ -2558,20 +2422,7 @@
       btn.addEventListener('click', async () => {
         const bc = btn.dataset.scanPick;
         closeScanner();
-        if (scannerTarget === 'passenger') {
-          await scanPassengerPass(bc);
-        } else if (scannerTarget === 'hotel') {
-          state.hotelBarcode = bc;
-          state.hotelVerify = await verifyPass(bc, 'hotel', 'hotel');
-          render();
-        } else if (scannerTarget === 'driver') {
-          state.driverBarcode = bc;
-          await handleDriverBoard(bc);
-        } else if (scannerTarget === 'storage') {
-          state.storageBarcode = bc;
-          state.storageVerify = await verifyPass(bc, 'baggage', 'storage');
-          render();
-        }
+        await scanPassengerPass(bc);
       });
     });
 
@@ -2580,18 +2431,6 @@
 
   function closeScanner() {
     document.getElementById('scanner-modal').classList.remove('open');
-  }
-
-  async function handleDriverBoard(bc) {
-    const r = await verifyPass(bc, 'transfer', 'driver');
-    if (r.decision === 'allow' && r.service && r.service.status === 'issued') {
-      await redeemSrv(r.c?.id, r.service.id, 'driver', 'посажен в шаттл TR-01');
-      state.driverFeedback = { ok: true, title: 'Посадка подтверждена', text: `${r.passenger.surname} ${r.passenger.given_name} (${r.flight.flight_number}) отмечен в салоне шаттла.` };
-    } else {
-      state.driverFeedback = { ok: false, title: `Отказ (${r.code})`, text: r.message };
-      toast(`Отказ посадки: ${r.code}`, 'err');
-    }
-    render();
   }
 
   /* =========================================================
@@ -2959,22 +2798,18 @@
      VIEW 3: STAFF LOGIN PAGE (Workers ONLY — NO passengers)
      ========================================================= */
   function renderStaffLogin() {
-    const skyStaff = STAFF_ACCOUNTS.filter(a => a.group === 'skycare');
-    const partners = STAFF_ACCOUNTS.filter(a => a.group === 'partners');
-
     return `
       <div class="staff-auth">
         <aside class="staff-auth-side">
           <button type="button" class="brand on-dark" id="btn-auth-home">${LOGO_SVG}<span>SkyCare</span></button>
 
           <div class="staff-side-content">
-            <h1>Служебный портал персонала и партнёров</h1>
-            <p>Авторизация сотрудников авиакомпании, администраторов SkyCare и подключённых интеграционных сервисов.</p>
+            <h1>Служебный портал SkyCare</h1>
+            <p>Авторизация сотрудников авиакомпании и администратора платформы согласно архитектуре C4 / C2.</p>
 
             <div class="portal-bullets">
-              <div class="portal-bullet">${ICO.shield}<span>Администратор SkyCare — полный мониторинг и управление</span></div>
-              <div class="portal-bullet">${ICO.plane}<span>Авиакомпания — фактический вылет и пересчёт прав</span></div>
-              <div class="portal-bullet">${ICO.bed}<span>Партнёры — отель, трансфер и камера хранения</span></div>
+              <div class="portal-bullet">${ICO.plane}<span>Сотрудник авиакомпании — загрузка рейсов, ввод задержек и журнал</span></div>
+              <div class="portal-bullet">${ICO.shield}<span>Администратор SkyCare — мониторинг PostgreSQL, журнал и настройки ФАП-82</span></div>
             </div>
           </div>
 
@@ -2986,31 +2821,18 @@
         <main class="staff-auth-form-wrap">
           <div class="staff-login-card">
             <div>
-              <h2>Вход для работников</h2>
-              <p class="muted" style="margin:4px 0 0; font-size:13.5px">Выберите учётную запись для демонстрации или введите логин вручную</p>
+              <h2>Вход для сотрудников</h2>
+              <p class="muted" style="margin:4px 0 0; font-size:13.5px">Выберите роль для демонстрации или введите логин вручную</p>
             </div>
 
             <div class="stack" style="gap:10px">
-              <div style="font-size:11.5px; font-weight:700; text-transform:uppercase; letter-spacing:0.6px; color:var(--muted)">SkyCare и авиакомпания</div>
+              <div style="font-size:11.5px; font-weight:700; text-transform:uppercase; letter-spacing:0.6px; color:var(--muted)">Доступные роли персонала</div>
               <div class="role-picker-grid">
-                ${skyStaff.map(a => `
+                ${STAFF_ACCOUNTS.map(a => `
                   <button type="button" class="role-card-btn ${state.selectedStaffLogin === a.login ? 'selected' : ''}" data-pick-staff="${a.login}">
                     <div class="role-card-head">
                       <span class="role-card-name">${esc(a.name)}</span>
                       <span class="mono muted" style="font-size:11px">${a.login}</span>
-                    </div>
-                    <span class="role-card-sub">${esc(a.sub)}</span>
-                  </button>
-                `).join('')}
-              </div>
-
-              <div style="font-size:11.5px; font-weight:700; text-transform:uppercase; letter-spacing:0.6px; color:var(--muted); margin-top:4px">Интеграционные сервисы (партнёры)</div>
-              <div class="role-picker-grid">
-                ${partners.map((a, idx) => `
-                  <button type="button" class="role-card-btn ${idx === 2 ? 'span-2' : ''} ${state.selectedStaffLogin === a.login ? 'selected' : ''}" data-pick-staff="${a.login}">
-                    <div class="role-card-head">
-                      <span class="role-card-name">${esc(a.name)}</span>
-                      <span class="pill pill-ice mono" style="font-size:10.5px; padding:2px 7px">${a.partner_id}</span>
                     </div>
                     <span class="role-card-sub">${esc(a.sub)}</span>
                   </button>
@@ -3053,9 +2875,6 @@
     let body = '';
     if (state.activeTab === 'overview') body = renderAdminOverview();
     else if (state.activeTab === 'flights') body = renderAirlineCabinet();
-    else if (state.activeTab === 'hotel')   body = renderHotelCabinet();
-    else if (state.activeTab === 'driver')  body = renderDriverCabinet();
-    else if (state.activeTab === 'storage') body = renderStorageCabinet();
     else if (state.activeTab === 'journal') body = renderJournalTab();
     else if (state.activeTab === 'system')  body = renderSystemTab();
 
@@ -3228,397 +3047,6 @@
               </div>
             `).join('')}
           </div>
-        </section>
-      </div>
-    `;
-  }
-
-  /* ----- HOTEL CABINET (Intuitive 3-step Reception Desk) ----- */
-  function renderHotelCabinet() {
-    const booked = hotelBooked();
-    const avail = Math.max(0, state.hotel.quota_total - booked);
-    const pct = state.hotel.quota_total ? Math.min(100, Math.round(booked / state.hotel.quota_total * 100)) : 100;
-
-    const allBookings = [];
-    state.cases.forEach(c => c.services.forEach(s => { if (s.service_type === 'hotel') allBookings.push({ c, s }); }));
-    const filtered = allBookings.filter(({ s }) => state.hotelFilter === 'all' || s.status === state.hotelFilter);
-
-    const parsedPreview = parseBCBP(state.hotelBarcode);
-    const v = state.hotelVerify;
-
-    return `
-      <div class="role-banner ice">
-        <div>
-          <h1>Отель «${esc(state.hotel.name)}» · Стойка регистрации</h1>
-          <p>${esc(state.hotel.address)} · ${esc(state.hotel.phone)} · партнёр <span class="mono">${state.hotel.id}</span></p>
-        </div>
-        <div style="background:var(--white); border:1px solid var(--border); border-radius:14px; padding:12px 16px; min-width:240px; display:flex; flex-direction:column; gap:8px">
-          <div style="display:flex; justify-content:space-between; align-items:center; font-size:13px">
-            <span class="muted">Квота на ${RULES.flight_date}</span>
-            <strong>${avail} своб. / ${state.hotel.quota_total}</strong>
-          </div>
-          <div class="progress"><div class="progress-bar ${avail === 0 ? 'orange' : ''}" style="width:${pct}%"></div></div>
-          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px">
-            <span class="muted" style="font-size:11.5px">Занято: ${booked}</span>
-            <div style="display:flex; gap:6px">
-              <button type="button" class="btn btn-soft btn-sm" id="btn-q-dec">−1</button>
-              <button type="button" class="btn btn-soft btn-sm" id="btn-q-inc">+1</button>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- Clear Workflow Guide for Staff -->
-      <div class="guide-strip">
-        <div class="guide-step"><span class="guide-num">1</span><div><strong>Отсканируйте талон гостя</strong><span>Нажмите «Сканировать» или кликните по гостю в списке справа</span></div></div>
-        <div class="guide-step"><span class="guide-num">2</span><div><strong>Убедитесь в статусе «Разрешено»</strong><span>Система проверяет действительность брони и отсутствие дублей</span></div></div>
-        <div class="guide-step"><span class="guide-num">3</span><div><strong>Нажмите «Заселить гостя»</strong><span>Бронь перейдёт в статус «Заселён», повторная выдача заблокируется</span></div></div>
-      </div>
-
-      <div class="grid-2">
-        <!-- LEFT: Reception Desk -->
-        <section class="card">
-          <div class="card-head">
-            <h2 class="card-title">${ICO.bed}Проверка и заселение гостя</h2>
-            <button type="button" class="btn btn-sky-outline btn-sm" id="btn-h-scan">${ICO.camera}Сканировать талон</button>
-          </div>
-
-          ${!parsedPreview.error ? `
-            <div class="guest-stub">
-              <div style="display:flex; align-items:center; gap:12px">
-                <div class="avatar-circle">${initials(parsedPreview)}</div>
-                <div>
-                  <strong style="font-size:14.5px">${esc(parsedPreview.surname)} ${esc(parsedPreview.given_name)}</strong>
-                  <div class="muted" style="font-size:12px">${esc(parsedPreview.flight_number)} · ${esc(parsedPreview.origin)} → ${esc(parsedPreview.destination)} · место ${esc(parsedPreview.seat)}</div>
-                </div>
-              </div>
-              <span class="pill pill-ice mono">Талон считан</span>
-            </div>
-          ` : ''}
-
-          <div class="field">
-            <label for="h-bc">Штрихкод посадочного (ручной ввод / сканер)</label>
-            <textarea id="h-bc" class="textarea" rows="2" spellcheck="false">${esc(state.hotelBarcode)}</textarea>
-          </div>
-
-          <button type="button" class="btn btn-navy" id="btn-h-verify">Проверить право на заселение</button>
-
-          ${v ? (v.decision === 'allow' ? `
-            <div class="decision-box allow">
-              <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap">
-                <span class="pill pill-ok">${ICO.check}${v.code === 'REDEEMED' ? 'ЗАСЕЛЁН' : 'РАЗРЕШЕНО'}</span>
-                <strong class="mono" style="font-size:13px">${esc(v.service.reference)}</strong>
-              </div>
-              <div>
-                <strong style="font-size:16px; color:var(--navy)">${esc(v.passenger.surname)} ${esc(v.passenger.given_name)} · ${esc(v.flight.flight_number)}</strong>
-                <div style="font-size:13.5px; margin-top:4px">${esc(v.message)}</div>
-              </div>
-              <div style="display:flex; gap:10px; flex-wrap:wrap">
-                ${v.service.status === 'issued' ? `<button type="button" class="btn btn-orange" style="flex:1" id="btn-h-redeem" data-cid="${v.c.id}" data-sid="${v.service.id}">Подтвердить заселение</button>` : ''}
-                ${v.service.status === 'redeemed' ? `<button type="button" class="btn btn-sky-outline" id="btn-h-complete" data-cid="${v.c.id}" data-sid="${v.service.id}">Оформить выезд гостя</button>` : ''}
-              </div>
-            </div>
-          ` : `
-            <div class="decision-box deny">
-              <div style="display:flex; align-items:center; gap:8px">
-                <span class="pill pill-deny">${ICO.x}ОТКАЗ</span>
-                <strong class="mono">${esc(v.code)}</strong>
-              </div>
-              <div style="font-size:14px">${esc(v.message)}</div>
-            </div>
-          `) : `
-            <div class="decision-box info" style="font-size:13.5px">
-              Нажмите <strong>«Проверить право на заселение»</strong> или выберите любого гостя в списке справа, чтобы сразу проверить его бронь.
-            </div>
-          `}
-        </section>
-
-        <!-- RIGHT: Guest List -->
-        <section class="card">
-          <div class="card-head">
-            <h2 class="card-title">Гости SkyCare (${allBookings.length})</h2>
-            <div class="filter-tabs">
-              <button type="button" class="filter-tab ${state.hotelFilter === 'all' ? 'active' : ''}" data-h-filter="all">Все</button>
-              <button type="button" class="filter-tab ${state.hotelFilter === 'issued' ? 'active' : ''}" data-h-filter="issued">Ожидают</button>
-              <button type="button" class="filter-tab ${state.hotelFilter === 'redeemed' ? 'active' : ''}" data-h-filter="redeemed">Заселены</button>
-            </div>
-          </div>
-
-          <div class="stack" style="gap:10px">
-            ${filtered.length === 0 && !(state.ops?.hotel_bookings?.length) ? `<div class="muted" style="padding:18px; text-align:center">В этой категории гостей пока нет</div>` : filtered.map(({ c, s }) => `
-              <button type="button" class="row-card clickable ${state.hotelBarcode === c.barcode ? 'selected' : ''}" data-h-select="${esc(c.barcode)}">
-                <div style="display:flex; align-items:center; gap:12px">
-                  <div class="avatar-circle">${initials(c.passenger)}</div>
-                  <div>
-                    <strong style="font-size:14px">${esc(c.passenger.surname)} ${esc(c.passenger.given_name)}</strong>
-                    <div class="muted" style="font-size:12px">${esc(c.flight_number)} · <span class="mono">${esc(s.reference || '—')}</span>${s.redeemed_at ? ` · заезд ${s.redeemed_at}` : ''}</div>
-                  </div>
-                </div>
-                ${statusPill(s.status)}
-              </button>
-            `).join('')}
-            ${(state.ops?.hotel_bookings || []).map(b => `
-              <div class="row-card">
-                <div>
-                  <strong style="font-size:14px">${esc(b.passenger_name)}</strong>
-                  <div class="muted" style="font-size:12px">${esc(b.hotel_name)} · <span class="mono">${esc(b.check_in_date)} → ${esc(b.check_out_date)}</span></div>
-                </div>
-                <span class="pill ${b.status === 'booked' ? 'pill-ok' : b.status === 'checked_in' ? 'pill-sky' : 'pill-muted'}">${esc(b.status)}</span>
-              </div>
-            `).join('')}
-          </div>
-          ${(state.ops?.hotels?.length) ? `
-            <div style="margin-top:14px; padding-top:12px; border-top:1px solid var(--border)">
-              <div class="muted" style="font-size:12px; font-weight:700; margin-bottom:8px">Отели-партнёры в PostgreSQL (<code>data.hotels</code>)</div>
-              <div class="stack" style="gap:6px">
-                ${state.ops.hotels.map(h => `
-                  <div style="display:flex; justify-content:space-between; font-size:12.5px">
-                    <span><strong>${esc(h.name)}</strong> (${esc(h.city)}, ${esc(h.address)})</span>
-                    <span class="mono muted">броней: ${h.active_bookings}</span>
-                  </div>
-                `).join('')}
-              </div>
-            </div>
-          ` : ''}
-        </section>
-      </div>
-    `;
-  }
-
-  /* ----- DRIVER CABINET (Intuitive Shuttle Boarding) ----- */
-  function renderDriverCabinet() {
-    const rows = transferRows();
-    const waiting = rows.filter(r => r.s.status === 'issued').length;
-    const onboard = rows.filter(r => r.s.status === 'redeemed').length;
-    const done = rows.filter(r => r.s.status === 'completed').length;
-    const pct = Math.min(100, Math.round(rows.length / state.transfer.capacity * 100));
-
-    return `
-      <div class="role-banner navy">
-        <div>
-          <h1>Шаттл ${state.transfer.id} · ${esc(state.transfer.dest)}</h1>
-          <p>Посадка: ${esc(state.transfer.gate)} · ${esc(state.transfer.departure)}</p>
-        </div>
-        <div style="display:flex; gap:14px; flex-wrap:wrap">
-          <div style="background:rgba(255,255,255,0.1); padding:10px 16px; border-radius:12px; text-align:center">
-            <div style="font-size:20px; font-weight:800">${waiting}</div>
-            <div style="font-size:11px; opacity:0.8">Ожидают</div>
-          </div>
-          <div style="background:rgba(46,134,235,0.35); padding:10px 16px; border-radius:12px; text-align:center">
-            <div style="font-size:20px; font-weight:800">${onboard}</div>
-            <div style="font-size:11px; opacity:0.9">В салоне</div>
-          </div>
-          <div style="background:rgba(255,255,255,0.1); padding:10px 16px; border-radius:12px; text-align:center">
-            <div style="font-size:20px; font-weight:800">${done}</div>
-            <div style="font-size:11px; opacity:0.8">Доставлены</div>
-          </div>
-        </div>
-      </div>
-
-      <div class="guide-strip">
-        <div class="guide-step"><span class="guide-num">1</span><div><strong>Считайте талон у двери</strong><span>Нажмите «Сканировать талон» или отметьте пассажира кнопкой «Посадить»</span></div></div>
-        <div class="guide-step"><span class="guide-num">2</span><div><strong>Контролируйте заполняемость</strong><span>Занято ${rows.length} из ${state.transfer.capacity} мест — список обновляется сразу</span></div></div>
-        <div class="guide-step"><span class="guide-num">3</span><div><strong>Отметьте высадку у отеля</strong><span>По прибытии нажмите «Высадить» или «Высадить всех»</span></div></div>
-      </div>
-
-      <div class="grid-2">
-        <section class="card">
-          <div class="card-head">
-            <h2 class="card-title">${ICO.car}Контроль посадки</h2>
-            <button type="button" class="btn btn-sky-outline btn-sm" id="btn-d-scan">${ICO.camera}Сканировать талон</button>
-          </div>
-          <div class="field">
-            <label for="d-bc">Штрихкод посадочного</label>
-            <textarea id="d-bc" class="textarea" rows="2" spellcheck="false">${esc(state.driverBarcode)}</textarea>
-          </div>
-          <button type="button" class="btn btn-orange" id="btn-d-board">Проверить и посадить в шаттл</button>
-
-          ${state.driverFeedback ? `
-            <div class="decision-box ${state.driverFeedback.ok ? 'allow' : 'deny'}">
-              <strong>${esc(state.driverFeedback.title)}</strong>
-              <span style="font-size:13.5px">${esc(state.driverFeedback.text)}</span>
-            </div>
-          ` : `
-            <div class="decision-box info" style="font-size:13.5px">
-              Отсканируйте посадочный талон пассажира — система проверит право на трансфер и сразу отметит его в салоне.
-            </div>
-          `}
-
-          <div style="padding-top:6px">
-            <div style="display:flex; justify-content:space-between; font-size:12.5px; margin-bottom:6px">
-              <span class="muted">Заполняемость автобуса</span><strong>${rows.length} / ${state.transfer.capacity} мест</strong>
-            </div>
-            <div class="progress"><div class="progress-bar" style="width:${pct}%"></div></div>
-          </div>
-        </section>
-
-        <section class="card">
-          <div class="card-head">
-            <h2 class="card-title">Манифест пассажиров (${rows.length})</h2>
-            ${onboard > 0 ? `<button type="button" class="btn btn-sky-outline btn-sm" id="btn-d-dropoff-all">Высадить всех у отеля (${onboard})</button>` : ''}
-          </div>
-          <div class="stack" style="gap:10px">
-            ${rows.length === 0 && !(state.ops?.transfer_passengers?.length) ? `<div class="muted" style="padding:18px; text-align:center">Пассажиров на рейсе пока нет</div>` : rows.map(({ c, s }) => `
-              <div class="row-card">
-                <div style="display:flex; align-items:center; gap:12px">
-                  <div class="avatar-circle">${initials(c.passenger)}</div>
-                  <div>
-                    <strong style="font-size:14px">${esc(c.passenger.surname)} ${esc(c.passenger.given_name)}</strong>
-                    <div class="muted" style="font-size:12px">${esc(c.flight_number)} · место ${c.passenger.seat} · <span class="mono">${s.reference}</span></div>
-                  </div>
-                </div>
-                <div style="display:flex; align-items:center; gap:8px">
-                  ${s.status === 'issued'
-                    ? `<span class="pill pill-warn">Ждёт</span><button type="button" class="btn btn-orange btn-sm" data-d-quick-board="${esc(c.barcode)}">Посадить</button>`
-                    : s.status === 'redeemed'
-                      ? `<span class="pill pill-sky">В салоне</span><button type="button" class="btn btn-sky-outline btn-sm" data-d-complete="${c.id}|${s.id}">Высадить</button>`
-                      : `<span class="pill pill-ok">${ICO.check}Доставлен</span>`
-                  }
-                </div>
-              </div>
-            `).join('')}
-            ${(state.ops?.transfer_passengers || []).map(tp => `
-              <div class="row-card">
-                <div>
-                  <strong style="font-size:14px">${esc(tp.passenger_name)}</strong>
-                  <div class="muted" style="font-size:12px">${esc(tp.route)} · авто <span class="mono">${esc(tp.vehicle_number)}</span></div>
-                </div>
-                <span class="pill ${tp.status === 'boarded' ? 'pill-sky' : tp.status === 'completed' ? 'pill-ok' : 'pill-warn'}">${esc(tp.status)}</span>
-              </div>
-            `).join('')}
-          </div>
-          ${(state.ops?.transfers?.length) ? `
-            <div style="margin-top:14px; padding-top:12px; border-top:1px solid var(--border)">
-              <div class="muted" style="font-size:12px; font-weight:700; margin-bottom:8px">Рейсы трансферов в PostgreSQL (<code>data.transfers</code>)</div>
-              <div class="stack" style="gap:6px">
-                ${state.ops.transfers.map(t => `
-                  <div style="display:flex; justify-content:space-between; font-size:12.5px">
-                    <span><strong class="mono">${esc(t.vehicle_number)}</strong> · ${esc(t.departure_location)} → ${esc(t.arrival_location)}</span>
-                    <span class="mono muted">${t.assigned_count}/${t.capacity} · ${esc(t.status)}</span>
-                  </div>
-                `).join('')}
-              </div>
-            </div>
-          ` : ''}
-        </section>
-      </div>
-    `;
-  }
-
-  /* ----- STORAGE CABINET (Interactive Smart Locker Terminal) ----- */
-  function renderStorageCabinet() {
-    let free = 0, reserved = 0, inside = 0;
-    state.lockers.forEach(l => {
-      const o = lockerOwner(l.service_id);
-      if (!o) free++;
-      else if (o.s.status === 'redeemed') inside++;
-      else reserved++;
-    });
-    const v = state.storageVerify;
-
-    return `
-      <div class="role-banner ice">
-        <div>
-          <h1>Камера хранения · Терминал A</h1>
-          <p>Управление ячейками багажа по программе SkyCare · партнёр <span class="mono">ST-01</span></p>
-        </div>
-        <div style="display:flex; gap:10px; flex-wrap:wrap">
-          <span class="pill pill-ok">Свободно: ${free}</span>
-          <span class="pill pill-sky">Бронь ждёт сдачи: ${reserved}</span>
-          <span class="pill pill-warn">Багаж внутри: ${inside}</span>
-        </div>
-      </div>
-
-      <div class="guide-strip">
-        <div class="guide-step"><span class="guide-num">1</span><div><strong>Выберите ячейку или сканируйте</strong><span>Нажмите на любую занятую ячейку слева или отсканируйте талон</span></div></div>
-        <div class="guide-step"><span class="guide-num">2</span><div><strong>Приём багажа (бронь → внутри)</strong><span>Для новой брони нажмите «Принять багаж в ячейку»</span></div></div>
-        <div class="guide-step"><span class="guide-num">3</span><div><strong>Выдача багажа (освобождение)</strong><span>При повторном скане нажмите «Выдать багаж» — ячейка станет свободной</span></div></div>
-      </div>
-
-      <div class="grid-2">
-        <section class="card">
-          <div class="card-head">
-            <h2 class="card-title">${ICO.bag}Шкаф ячеек · Сектор A</h2>
-            <span class="muted" style="font-size:12px">Зелёный — свободно · Синий — бронь · Оранжевый — внутри</span>
-          </div>
-
-          <div class="locker-wall">
-            ${(state.ops?.storage_cells?.length) ? state.ops.storage_cells.map(sc => {
-              const cls = sc.occupied ? 'inside' : (sc.status !== 'available' ? 'reserved' : '');
-              const label = sc.occupied ? 'занята' : (sc.status === 'maintenance' ? 'ремонт' : 'свободна');
-              return `
-                <button type="button" class="locker-door ${cls}" data-lk="${esc(sc.cell_number)}">
-                  <span class="led"></span>
-                  <span class="locker-num">${esc(sc.cell_number)}</span>
-                  <span class="locker-tag">${label}</span>
-                  <span class="locker-guest">${esc(sc.occupant_name || (sc.max_weight_kg + ' кг'))}</span>
-                </button>
-              `;
-            }).join('') : state.lockers.map(l => {
-              const o = lockerOwner(l.service_id);
-              const cls = !o ? '' : (o.s.status === 'redeemed' ? 'inside' : 'reserved');
-              const label = !o ? 'свободна' : (o.s.status === 'redeemed' ? 'внутри' : 'бронь');
-              return `
-                <button type="button" class="locker-door ${cls}" data-lk="${l.code}" ${o ? `data-lk-bc="${esc(o.c.barcode)}"` : ''}>
-                  <span class="led"></span>
-                  <span class="locker-num">${l.code}</span>
-                  <span class="locker-tag">${label}</span>
-                  <span class="locker-guest">${o ? esc(o.c.passenger.surname) : '—'}</span>
-                </button>
-              `;
-            }).join('')}
-          </div>
-          ${(state.ops?.storage_bookings?.length) ? `
-            <div style="margin-top:14px; padding-top:12px; border-top:1px solid var(--border)">
-              <div class="muted" style="font-size:12px; font-weight:700; margin-bottom:8px">Записи хранения в PostgreSQL (<code>dictionaries.storage_bookings</code>)</div>
-              <div class="stack" style="gap:6px">
-                ${state.ops.storage_bookings.map(sb => `
-                  <div style="display:flex; justify-content:space-between; font-size:12.5px">
-                    <span><strong class="mono">${esc(sb.cell_number)}</strong> · ${esc(sb.passenger_name)} (<span class="mono">${esc(sb.baggage_tag)}</span>)</span>
-                    <span class="pill ${sb.status === 'active' ? 'pill-warn' : 'pill-ok'}" style="font-size:11px">${esc(sb.status)}</span>
-                  </div>
-                `).join('')}
-              </div>
-            </div>
-          ` : ''}
-        </section>
-
-        <section class="card">
-          <div class="card-head">
-            <h2 class="card-title">Стойка приёма и выдачи</h2>
-            <button type="button" class="btn btn-sky-outline btn-sm" id="btn-s-scan">${ICO.camera}Сканировать талон</button>
-          </div>
-
-          <div class="field">
-            <label for="s-bc">Штрихкод посадочного</label>
-            <textarea id="s-bc" class="textarea" rows="2" spellcheck="false">${esc(state.storageBarcode)}</textarea>
-          </div>
-
-          <button type="button" class="btn btn-navy" id="btn-s-verify">Проверить ячейку пассажира</button>
-
-          ${v ? (v.decision === 'allow' ? `
-            <div class="decision-box allow">
-              <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px">
-                <span class="pill pill-ok">${ICO.check}${v.code === 'READY_FOR_PICKUP' ? 'ГОТОВО К ВЫДАЧЕ' : 'БРОНЬ ПОДТВЕРЖДЕНА'}</span>
-                <strong class="mono" style="font-size:15px">Ячейка ${esc(v.service.locker_code)}</strong>
-              </div>
-              <div>
-                <strong style="font-size:15.5px; color:var(--navy)">${esc(v.passenger.surname)} ${esc(v.passenger.given_name)} · ${esc(v.flight.flight_number)}</strong>
-                <div style="font-size:13.5px; margin-top:4px">${esc(v.message)}</div>
-              </div>
-              ${v.service.status === 'issued' ? `<button type="button" class="btn btn-orange" id="btn-s-redeem" data-cid="${v.c.id}" data-sid="${v.service.id}">Принять багаж в ячейку ${esc(v.service.locker_code)}</button>` : ''}
-              ${v.service.status === 'redeemed' ? `<button type="button" class="btn btn-orange" id="btn-s-complete" data-cid="${v.c.id}" data-sid="${v.service.id}">Выдать багаж и освободить ${esc(v.service.locker_code)}</button>` : ''}
-            </div>
-          ` : `
-            <div class="decision-box deny">
-              <div><span class="pill pill-deny">${ICO.x}ОТКАЗ</span> <strong class="mono" style="margin-left:6px">${esc(v.code)}</strong></div>
-              <div style="font-size:13.5px">${esc(v.message)}</div>
-            </div>
-          `) : `
-            <div class="decision-box info" style="font-size:13.5px">
-              Кликните на занятую ячейку слева (например, <strong>A-02</strong> или <strong>A-03</strong>) либо отсканируйте талон пассажира.
-            </div>
-          `}
         </section>
       </div>
     `;
@@ -4022,80 +3450,6 @@
     app.querySelectorAll('[data-tab]').forEach(b => b.addEventListener('click', () => { state.activeTab = b.dataset.tab; render(); if (state.liveMode) syncStaffData(); }));
     app.querySelector('#btn-staff-logout')?.addEventListener('click', logoutStaff);
     app.querySelector('#btn-ov-refresh')?.addEventListener('click', async () => { await syncStaffData(); toast('Данные обновлены из PostgreSQL', 'ok'); });
-
-    // Hotel
-    app.querySelector('#btn-h-scan')?.addEventListener('click', () => openScanner('hotel', 'Сканирование талона на ресепшн'));
-    app.querySelector('#h-bc')?.addEventListener('input', e => { state.hotelBarcode = e.target.value; });
-    app.querySelector('#btn-h-verify')?.addEventListener('click', async () => { state.hotelVerify = await verifyPass(state.hotelBarcode, 'hotel', 'hotel'); render(); });
-    app.querySelectorAll('[data-h-filter]').forEach(b => b.addEventListener('click', () => { state.hotelFilter = b.dataset.hFilter; render(); }));
-    app.querySelectorAll('[data-h-select]').forEach(b => b.addEventListener('click', async () => {
-      state.hotelBarcode = b.dataset.hSelect;
-      state.hotelVerify = await verifyPass(state.hotelBarcode, 'hotel', 'hotel');
-      render();
-    }));
-    app.querySelector('#btn-h-redeem')?.addEventListener('click', async e => {
-      const { cid, sid } = e.currentTarget.dataset;
-      const s = await redeemSrv(cid, sid, 'hotel', 'заселён в отель «Аэро Плаза»');
-      if (s) {
-        const cur = state.hotelVerify;
-        state.hotelVerify = { decision: 'allow', code: 'REDEEMED', message: `Гость заселён сегодня в ${s.redeemed_at || nowHHMM()}. Повторная проверка этого талона вернёт ALREADY_REDEEMED.`, passenger: cur?.passenger, flight: cur?.flight, service: s, c: cur?.c };
-      }
-      render();
-    });
-    app.querySelector('#btn-h-complete')?.addEventListener('click', async e => {
-      const { cid, sid } = e.currentTarget.dataset;
-      await completeSrv(cid, sid, 'hotel', 'выезд из отеля завершён');
-      state.hotelVerify = await verifyPass(state.hotelBarcode, 'hotel', 'hotel');
-      render();
-    });
-    app.querySelector('#btn-q-dec')?.addEventListener('click', () => changeQuota(-1));
-    app.querySelector('#btn-q-inc')?.addEventListener('click', () => changeQuota(1));
-
-    // Driver
-    app.querySelector('#btn-d-scan')?.addEventListener('click', () => openScanner('driver', 'Посадка в шаттл TR-01'));
-    app.querySelector('#d-bc')?.addEventListener('input', e => { state.driverBarcode = e.target.value; });
-    app.querySelector('#btn-d-board')?.addEventListener('click', () => handleDriverBoard(state.driverBarcode));
-    app.querySelectorAll('[data-d-quick-board]').forEach(b => b.addEventListener('click', () => {
-      state.driverBarcode = b.dataset.dQuickBoard;
-      handleDriverBoard(state.driverBarcode);
-    }));
-    app.querySelectorAll('[data-d-complete]').forEach(b => b.addEventListener('click', async () => {
-      const [cid, sid] = b.dataset.dComplete.split('|');
-      await completeSrv(cid, sid, 'driver', 'высажен у отеля «Аэро Плаза»');
-      render();
-    }));
-    app.querySelector('#btn-d-dropoff-all')?.addEventListener('click', async () => {
-      for (const { c, s } of transferRows()) {
-        if (s.status === 'redeemed') await completeSrv(c.id, s.id, 'driver', 'высажен у отеля «Аэро Плаза»');
-      }
-      render();
-    });
-
-    // Storage
-    app.querySelector('#btn-s-scan')?.addEventListener('click', () => openScanner('storage', 'Камера хранения ST-01'));
-    app.querySelector('#s-bc')?.addEventListener('input', e => { state.storageBarcode = e.target.value; });
-    app.querySelector('#btn-s-verify')?.addEventListener('click', async () => { state.storageVerify = await verifyPass(state.storageBarcode, 'baggage', 'storage'); render(); });
-    app.querySelectorAll('[data-lk]').forEach(b => b.addEventListener('click', async () => {
-      if (b.dataset.lkBc) {
-        state.storageBarcode = b.dataset.lkBc;
-        state.storageVerify = await verifyPass(state.storageBarcode, 'baggage', 'storage');
-        render();
-      } else {
-        toast(`Ячейка ${b.dataset.lk} свободна`, 'ok');
-      }
-    }));
-    app.querySelector('#btn-s-redeem')?.addEventListener('click', async e => {
-      const { cid, sid } = e.currentTarget.dataset;
-      await redeemSrv(cid, sid, 'storage', 'багаж принят в ячейку');
-      state.storageVerify = await verifyPass(state.storageBarcode, 'baggage', 'storage');
-      render();
-    });
-    app.querySelector('#btn-s-complete')?.addEventListener('click', async e => {
-      const { cid, sid } = e.currentTarget.dataset;
-      await completeSrv(cid, sid, 'storage', 'багаж выдан, ячейка свободна');
-      state.storageVerify = await verifyPass(state.storageBarcode, 'baggage', 'storage');
-      render();
-    });
 
     // Airline Flights (Upload + Delays)
     app.querySelectorAll('[data-upload-mode]').forEach(b => b.addEventListener('click', () => {
