@@ -44,6 +44,7 @@
     if (obj && typeof obj.http_status === 'number') {
       if (obj.http_status === 200) showBanner('ok', `HTTP 200 — Принято и сохранено в PostgreSQL (${obj.duration_ms ?? '?'} мс)`);
       else if (obj.http_status === 409) showBanner('warn', `HTTP 409 — Дубль отклонён (${obj.body?.error?.code || 'DUPLICATE_CHECK_IN'})`);
+      else if (obj.http_status === 404) showBanner('warn', `HTTP 404 — Рейс не найден в БД. Сначала сотрудник авиакомпании должен загрузить расписание рейсов.`);
       else if (obj.http_status === 400) showBanner('err', `HTTP 400 — Ошибка валидации: ${obj.body?.error?.message || 'проверьте поля'}`);
       else showBanner('err', `HTTP ${obj.http_status} — ${obj.error || obj.body?.error?.message || 'ошибка'}`);
     }
@@ -104,7 +105,7 @@
               btn.addEventListener('click', async () => {
                 try {
                   await navigator.clipboard.writeText(btn.dataset.copyBc);
-                  showToast('Штрихкод скопирован — вставьте его на http://localhost:3000/');
+                  showToast('Штрихкод скопирован — вставьте его на http://localhost:8082/');
                 } catch {
                   showToast(btn.dataset.copyBc);
                 }

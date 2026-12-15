@@ -1,6 +1,6 @@
 (() => {
   let state = null;
-  let activeTab = 'board';
+  let activeTab = 'dcs';
   let openLogIds = new Set();
 
   const $ = (id) => document.getElementById(id);
@@ -70,9 +70,10 @@
 
   function systemBadge(sys) {
     const map = {
-      board: ['badge-info', 'Табло'],
+      dcs: ['badge-info', 'DCS'],
       pms: ['badge-warn', 'PMS'],
       transfer: ['badge-ok', 'Трансфер'],
+      notifications: ['badge-info', 'SMS/Push'],
     };
     const [cls, label] = map[sys] || ['badge-muted', sys];
     return `<span class="badge ${cls}">${label}</span>`;
@@ -94,60 +95,28 @@
   });
 
   // ---- Renderers ----
-  function renderBoard() {
-    const flights = state.board.flights;
-    const settings = state.board.settings;
-
-    $('count-board').textContent = flights.length;
-    $('toggle-board-unavail').checked = settings.simulate_unavailable;
-    $('wrap-board-unavail').classList.toggle('active-alert', settings.simulate_unavailable);
-
-    // Sync select options preserving choice
-    const sel = $('delay-flight');
-    const prev = sel.value;
-    sel.innerHTML = flights
-      .map((f) => `<option value="${esc(f.flight_id)}">${esc(f.flight_number)} (${esc(f.origin)}→${esc(f.destination)})</option>`)
-      .join('');
-    if (prev && flights.some((f) => f.flight_id === prev)) {
-      sel.value = prev;
+  async function renderNotifications() {
+    try {
+      const data = await api('/api/notifications');
+      if ($('count-notif')) $('count-notif').textContent = data.count || 0;
+      if ($('toggle-notif-unavail')) $('toggle-notif-unavail').checked = !!data.simulate_unavailable;
+      if ($('wrap-notif-unavail')) $('wrap-notif-unavail').classList.toggle('active-alert', !!data.simulate_unavailable);
+      const tbody = $('notif-body');
+      if (!tbody) return;
+      if (!data.items || !data.items.length) {
+        tbody.innerHTML = '<tr><td colspan="4" class="empty-state">Уведомлений пока нет</td></tr>';
+        return;
+      }
+      tbody.innerHTML = data.items.map((n) => `
+        <tr>
+          <td><strong class="mono">${esc(n.id)}</strong> <span class="badge badge-info">${esc(n.channel.toUpperCase())}</span></td>
+          <td class="mono">${esc(n.recipient)}</td>
+          <td>${esc(n.message)}</td>
+          <td class="mono" style="color:var(--muted)">${esc(formatTime(n.sent_at))}</td>
+        </tr>`).join('');
+    } catch {
+      // silent
     }
-
-    const tbody = $('board-flights-body');
-    if (!flights.length) {
-      tbody.innerHTML = '<tr><td colspan="6" class="empty-state">Рейсов на табло нет</td></tr>';
-      return;
-    }
-
-    tbody.innerHTML = flights
-      .map((f) => {
-        const plan = formatTime(f.scheduled_departure);
-        const actual = f.actual_departure ? formatTime(f.actual_departure) : '—';
-        const reason = f.delay_reason
-          ? `<div style="margin-top:4px;font-size:12px;color:var(--muted)">${esc(f.delay_reason)}</div>`
-          : '';
-        return `
-          <tr>
-            <td>
-              <strong>${esc(f.flight_number)}</strong>
-              <div class="mono" style="color:var(--muted)">${esc(f.flight_id)} · ${esc(f.terminal)}/${esc(f.gate)}</div>
-            </td>
-            <td class="mono">${esc(f.origin)} → ${esc(f.destination)}</td>
-            <td class="mono">
-              <div>${esc(plan)}</div>
-              <div style="color:${f.actual_departure ? 'var(--accent)' : 'var(--muted)'}">→ ${esc(actual)}</div>
-            </td>
-            <td class="mono">${esc(formatDelay(f.delay_minutes))}</td>
-            <td>${flightStatusBadge(f.status)}${reason}</td>
-            <td>
-              <div style="display:flex;gap:6px;flex-wrap:wrap">
-                <button class="btn btn-sm" data-act="quick-delay" data-id="${esc(f.flight_id)}">+2ч</button>
-                ${f.status !== 'scheduled' ? `<button class="btn btn-sm" data-act="reset-delay" data-id="${esc(f.flight_id)}">Сброс</button>` : ''}
-                ${f.status !== 'cancelled' ? `<button class="btn btn-sm btn-danger" data-act="cancel-flight" data-id="${esc(f.flight_id)}">Отмена</button>` : ''}
-              </div>
-            </td>
-          </tr>`;
-      })
-      .join('');
   }
 
   function renderPms() {
@@ -330,9 +299,9 @@
 
   function renderAll() {
     if (!state) return;
-    renderBoard();
     renderPms();
     renderTransfer();
+    renderNotifications();
     renderLogs();
   }
 
@@ -346,50 +315,30 @@
   }
 
   // ---- Event Listeners ----
-  $('form-delay').addEventListener('submit', async (e) => {
+  $('form-notif')?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const flightId = $('delay-flight').value;
-    const hours = parseFloat($('delay-hours').value);
-    const reasonCode = $('delay-reason-code').value;
-    const reasonText = $('delay-reason-text').value.trim();
     try {
-      await api(`/api/board/flights/${encodeURIComponent(flightId)}/delay`, {
-        method: 'PATCH',
+      await api('/api/notifications/send', {
+        method: 'POST',
         body: JSON.stringify({
-          delay_hours: hours,
-          reason_code: reasonCode,
-          reason_text: reasonText || null,
+          channel: $('notif-channel').value,
+          recipient: $('notif-recipient').value.trim(),
+          message: $('notif-message').value.trim(),
         }),
       });
-      $('delay-reason-text').value = '';
-      showToast('Задержка на табло обновлена');
+      showToast('Уведомление отправлено');
       await refresh();
     } catch (err) {
       showToast(err.message, true);
     }
   });
 
-  $('form-new-flight').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const depVal = $('nf-dep').value;
-    const datePart = depVal.slice(0, 10);
-    try {
-      await api('/api/board/flights', {
-        method: 'POST',
-        body: JSON.stringify({
-          flight_number: $('nf-number').value.trim(),
-          flight_date: datePart,
-          origin: $('nf-origin').value.trim().toUpperCase(),
-          destination: $('nf-dest').value.trim().toUpperCase(),
-          scheduled_departure: depVal.length === 16 ? `${depVal}:00` : depVal,
-        }),
-      });
-      $('nf-number').value = '';
-      showToast('Рейс добавлен на табло');
-      await refresh();
-    } catch (err) {
-      showToast(err.message, true);
-    }
+  $('toggle-notif-unavail')?.addEventListener('change', async (e) => {
+    await api('/api/notifications/settings', {
+      method: 'PUT',
+      body: JSON.stringify({ simulate_unavailable: e.target.checked }),
+    });
+    await refresh();
   });
 
   // Delegated clicks for board, pms, transfer
@@ -451,14 +400,6 @@
   });
 
   // Simulation toggles
-  $('toggle-board-unavail').addEventListener('change', async (e) => {
-    await api('/api/board/settings', {
-      method: 'PUT',
-      body: JSON.stringify({ simulate_unavailable: e.target.checked }),
-    });
-    await refresh();
-  });
-
   async function savePmsSettings() {
     await api('/api/pms/settings', {
       method: 'PUT',
