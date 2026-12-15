@@ -33,6 +33,7 @@ services:
     environment:
       SKYCARE_BACKEND_URL: http://backend:8080
       SKYCARE_DCS_API_KEY: ${SKYCARE_DCS_API_KEY:-skycare-dcs-demo-key}
+      FRONTEND_PORT: ${FRONTEND_PORT:-8082}
     ports:
       - "8081:8081"
     volumes:
