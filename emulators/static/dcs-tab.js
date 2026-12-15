@@ -59,7 +59,7 @@
       const snap = await req('/api/dcs/backend-snapshot?' + qs.toString());
       if (snap.connected && snap.stats) {
         if ($('pg-flights')) $('pg-flights').textContent = String(snap.stats.flights_count ?? 0);
-        if ($('pg-passengers')) $('pg-passengers').textContent = String(snap.stats.passengers_count ?? 0);
+        if ($('pg-passengers')) $('pg-passengers').textContent = String(snap.stats.passengers_count ?? snap.stats.check_ins_count ?? 0);
         if ($('pg-checkins')) $('pg-checkins').textContent = String(snap.stats.check_ins_count ?? 0);
         if ($('pg-dups')) $('pg-dups').textContent = String(snap.stats.duplicates_rejected ?? 0);
 
@@ -69,22 +69,26 @@
           if (!rows.length) {
             tbody.innerHTML = '<tr><td colspan="4" class="empty-state">Принятых регистраций пока нет. Запустите поток или отправьте одну запись.</td></tr>';
           } else {
-            tbody.innerHTML = rows.map(r => `
+            tbody.innerHTML = rows.map(r => {
+              const paxName = r.full_name || [r.surname, r.given_name].filter(Boolean).join(' ') || '—';
+              const paxMeta = [r.phone, r.citizenship, r.document_type].filter(Boolean).join(' · ');
+              return `
               <tr>
                 <td>
                   <strong class="mono">${esc(r.flight_number)}</strong>
                   <div style="font-size:11px; color:var(--muted)">${esc(r.origin)}→${esc(r.destination)} · ${esc(r.flight_date)}</div>
                 </td>
                 <td>
-                  <strong>${esc(r.surname)} ${esc(r.given_name)}</strong>
-                  <div style="font-size:11px; color:var(--muted)">${esc(r.citizenship)} · ${esc(r.document_type)}${r.phone ? ' · ' + esc(r.phone) : ''}</div>
+                  <strong>${esc(paxName)}</strong>
+                  ${paxMeta ? `<div style="font-size:11px; color:var(--muted)">${esc(paxMeta)}</div>` : ''}
                 </td>
                 <td class="mono">${esc(r.pnr)} / ${esc(r.seat)}</td>
                 <td>
                   <button class="btn btn-sm" type="button" data-copy-bc="${esc(r.barcode)}">Копировать</button>
                 </td>
               </tr>
-            `).join('');
+            `;
+            }).join('');
             tbody.querySelectorAll('[data-copy-bc]').forEach(btn => {
               btn.addEventListener('click', async () => {
                 try {
@@ -148,19 +152,11 @@
         event_id: `MANUAL-RU-${tag}`,
         flight_number: 'S71001',
         flight_date: tomorrow,
-        flight: {
-          flight_number: 'S71001',
-          carrier: 'S7',
-          flight_date: tomorrow,
-          origin: 'DME',
-          destination: 'OVB',
-          scheduled_departure: `${tomorrow}T10:30:00`,
-          aircraft_type: 'A320neo',
-          capacity: 180,
-          status: 'scheduled'
-        },
+        full_name: 'SMIRNOV ARTEM SERGEEVICH',
+        phone: '+79161234567',
         passenger: {
           external_id: `PAX-MANUAL-${tag}`,
+          full_name: 'SMIRNOV ARTEM SERGEEVICH',
           surname: 'SMIRNOV',
           given_name: 'ARTEM',
           patronymic: 'SERGEEVICH',
@@ -185,19 +181,11 @@
         event_id: `MANUAL-DE-${tag}`,
         flight_number: 'S71025',
         flight_date: tomorrow,
-        flight: {
-          flight_number: 'S71025',
-          carrier: 'S7',
-          flight_date: tomorrow,
-          origin: 'DME',
-          destination: 'IST',
-          scheduled_departure: `${tomorrow}T14:20:00`,
-          aircraft_type: 'A321neo',
-          capacity: 204,
-          status: 'scheduled'
-        },
+        full_name: 'MULLER LUKAS',
+        phone: '+491701234567',
         passenger: {
           external_id: `PAX-DE-${tag}`,
+          full_name: 'MULLER LUKAS',
           surname: 'MULLER',
           given_name: 'LUKAS',
           patronymic: null,

@@ -21,37 +21,38 @@ import ru.skycare.flight.domain.Flight;
 import ru.skycare.flight.domain.FlightRepository;
 
 /**
- * Реализация FlightRepository поверх реальных таблиц data.flights + dictionaries.flight_delays общей БД команды.
- * Все записи о рейсах и задержках вносит исключительно сотрудник авиакомпании.
+ * Реализация FlightRepository поверх 10-табличной схемы PostgreSQL
+ * (dictionaries.airlines, dictionaries.airports, dictionaries.users, data.flights, data.delays).
+ * Триггер trg_delays_sync_flight автоматически синхронизирует data.flights.actual_departure и status.
  */
 public class JdbcFlightRepository implements FlightRepository {
     private static final Map<String, String[]> AIRPORT_META = Map.ofEntries(
-            Map.entry("DME", new String[]{"Домодедово", "Москва", "Россия"}),
-            Map.entry("SVO", new String[]{"Шереметьево", "Москва", "Россия"}),
-            Map.entry("VKO", new String[]{"Внуково", "Москва", "Россия"}),
-            Map.entry("LED", new String[]{"Пулково", "Санкт-Петербург", "Россия"}),
-            Map.entry("OVB", new String[]{"Толмачёво", "Новосибирск", "Россия"}),
-            Map.entry("AER", new String[]{"Сочи", "Сочи", "Россия"}),
-            Map.entry("KZN", new String[]{"Казань", "Казань", "Россия"}),
-            Map.entry("SVX", new String[]{"Кольцово", "Екатеринбург", "Россия"}),
-            Map.entry("IKT", new String[]{"Иркутск", "Иркутск", "Россия"}),
-            Map.entry("KGD", new String[]{"Храброво", "Калининград", "Россия"}),
-            Map.entry("MRV", new String[]{"Минеральные Воды", "Минеральные Воды", "Россия"}),
-            Map.entry("UFA", new String[]{"Уфа", "Уфа", "Россия"}),
-            Map.entry("KUF", new String[]{"Курумоч", "Самара", "Россия"}),
-            Map.entry("GOJ", new String[]{"Стригино", "Нижний Новгород", "Россия"}),
-            Map.entry("VOG", new String[]{"Гумрак", "Волгоград", "Россия"}),
-            Map.entry("VVO", new String[]{"Кневичи", "Владивосток", "Россия"}),
-            Map.entry("KHV", new String[]{"Новый", "Хабаровск", "Россия"}),
-            Map.entry("KJA", new String[]{"Емельяново", "Красноярск", "Россия"}),
-            Map.entry("IST", new String[]{"Istanbul Airport", "Стамбул", "Турция"}),
-            Map.entry("AYT", new String[]{"Antalya Airport", "Анталья", "Турция"}),
-            Map.entry("DXB", new String[]{"Dubai International", "Дубай", "ОАЭ"}),
-            Map.entry("ALA", new String[]{"Алматы", "Алматы", "Казахстан"}),
-            Map.entry("TAS", new String[]{"Ташкент", "Ташкент", "Узбекистан"}),
-            Map.entry("PEK", new String[]{"Beijing Capital", "Пекин", "Китай"}),
-            Map.entry("EVN", new String[]{"Звартноц", "Ереван", "Армения"}),
-            Map.entry("MSQ", new String[]{"Минск-2", "Минск", "Беларусь"})
+            Map.entry("DME", new String[]{"Домодедово", "Москва", "Europe/Moscow"}),
+            Map.entry("SVO", new String[]{"Шереметьево", "Москва", "Europe/Moscow"}),
+            Map.entry("VKO", new String[]{"Внуково", "Москва", "Europe/Moscow"}),
+            Map.entry("LED", new String[]{"Пулково", "Санкт-Петербург", "Europe/Moscow"}),
+            Map.entry("OVB", new String[]{"Толмачёво", "Новосибирск", "Asia/Novosibirsk"}),
+            Map.entry("AER", new String[]{"Сочи", "Сочи", "Europe/Moscow"}),
+            Map.entry("KZN", new String[]{"Казань", "Казань", "Europe/Moscow"}),
+            Map.entry("SVX", new String[]{"Кольцово", "Екатеринбург", "Asia/Yekaterinburg"}),
+            Map.entry("IKT", new String[]{"Иркутск", "Иркутск", "Asia/Irkutsk"}),
+            Map.entry("KGD", new String[]{"Храброво", "Калининград", "Europe/Kaliningrad"}),
+            Map.entry("MRV", new String[]{"Минеральные Воды", "Минеральные Воды", "Europe/Moscow"}),
+            Map.entry("UFA", new String[]{"Уфа", "Уфа", "Asia/Yekaterinburg"}),
+            Map.entry("KUF", new String[]{"Курумоч", "Самара", "Europe/Samara"}),
+            Map.entry("GOJ", new String[]{"Стригино", "Нижний Новгород", "Europe/Moscow"}),
+            Map.entry("VOG", new String[]{"Гумрак", "Волгоград", "Europe/Volgograd"}),
+            Map.entry("VVO", new String[]{"Кневичи", "Владивосток", "Asia/Vladivostok"}),
+            Map.entry("KHV", new String[]{"Новый", "Хабаровск", "Asia/Vladivostok"}),
+            Map.entry("KJA", new String[]{"Емельяново", "Красноярск", "Asia/Krasnoyarsk"}),
+            Map.entry("IST", new String[]{"Istanbul Airport", "Стамбул", "Europe/Istanbul"}),
+            Map.entry("AYT", new String[]{"Antalya Airport", "Анталья", "Europe/Istanbul"}),
+            Map.entry("DXB", new String[]{"Dubai International", "Дубай", "Asia/Dubai"}),
+            Map.entry("ALA", new String[]{"Алматы", "Алматы", "Asia/Almaty"}),
+            Map.entry("TAS", new String[]{"Ташкент", "Ташкент", "Asia/Tashkent"}),
+            Map.entry("PEK", new String[]{"Beijing Capital", "Пекин", "Asia/Shanghai"}),
+            Map.entry("EVN", new String[]{"Звартноц", "Ереван", "Asia/Yerevan"}),
+            Map.entry("MSQ", new String[]{"Минск-2", "Минск", "Europe/Minsk"})
     );
 
     private static final Map<String, String> AIRLINE_NAMES = Map.of(
@@ -70,14 +71,15 @@ public class JdbcFlightRepository implements FlightRepository {
                    TRIM(dep.iata_code) AS origin,
                    TRIM(arr.iata_code) AS destination,
                    (f.scheduled_departure AT TIME ZONE 'UTC') AS scheduled_utc,
-                   (d.new_departure_time AT TIME ZONE 'UTC') AS actual_utc
+                   (COALESCE(d.new_departure_time, f.actual_departure) AT TIME ZONE 'UTC') AS actual_utc,
+                   d.reason AS delay_reason
             FROM data.flights f
-            JOIN data.airlines a ON a.id = f.airline_id
-            JOIN data.airports dep ON dep.id = f.departure_airport_id
-            JOIN data.airports arr ON arr.id = f.arrival_airport_id
+            JOIN dictionaries.airlines a ON a.id = f.airline_id
+            JOIN dictionaries.airports dep ON dep.id = f.departure_airport_id
+            JOIN dictionaries.airports arr ON arr.id = f.arrival_airport_id
             LEFT JOIN LATERAL (
-                SELECT fd.new_departure_time
-                FROM dictionaries.flight_delays fd
+                SELECT fd.new_departure_time, fd.reason
+                FROM data.delays fd
                 WHERE fd.flight_id = f.id
                 ORDER BY fd.recorded_at DESC, fd.id DESC
                 LIMIT 1
@@ -95,18 +97,18 @@ public class JdbcFlightRepository implements FlightRepository {
     private long ensureAirlineId(String rawCarrier) {
         String code = norm(rawCarrier);
         if (code.isEmpty()) code = "S7";
-        final String iata = code.length() > 2 ? code.substring(0, 2) : code;
+        final String iata = code.length() > 3 ? code.substring(0, 3) : code;
         return airlineCache.computeIfAbsent(iata, k -> {
             List<Long> found = jdbc.query(
-                    "SELECT id FROM data.airlines WHERE TRIM(iata_code) = ? LIMIT 1",
+                    "SELECT id FROM dictionaries.airlines WHERE TRIM(iata_code) = ? LIMIT 1",
                     (rs, n) -> rs.getLong("id"), k);
             if (!found.isEmpty()) return found.get(0);
             String name = AIRLINE_NAMES.getOrDefault(k, "Airline " + k);
             jdbc.update(
-                    "INSERT INTO data.airlines (name, iata_code) VALUES (?, ?) ON CONFLICT DO NOTHING",
-                    name, k);
+                    "INSERT INTO dictionaries.airlines (iata_code, name) VALUES (?, ?) ON CONFLICT (iata_code) DO NOTHING",
+                    k, name);
             Long id = jdbc.queryForObject(
-                    "SELECT id FROM data.airlines WHERE TRIM(iata_code) = ? LIMIT 1",
+                    "SELECT id FROM dictionaries.airlines WHERE TRIM(iata_code) = ? LIMIT 1",
                     Long.class, k);
             return id == null ? 1L : id;
         });
@@ -117,27 +119,27 @@ public class JdbcFlightRepository implements FlightRepository {
         final String iata = code.length() > 3 ? code.substring(0, 3) : code;
         return airportCache.computeIfAbsent(iata, k -> {
             List<Long> found = jdbc.query(
-                    "SELECT id FROM data.airports WHERE TRIM(iata_code) = ? LIMIT 1",
+                    "SELECT id FROM dictionaries.airports WHERE TRIM(iata_code) = ? LIMIT 1",
                     (rs, n) -> rs.getLong("id"), k);
             if (!found.isEmpty()) return found.get(0);
-            String[] meta = AIRPORT_META.getOrDefault(k, new String[]{"Airport " + k, k, "Unknown"});
+            String[] meta = AIRPORT_META.getOrDefault(k, new String[]{"Airport " + k, k, "Europe/Moscow"});
             jdbc.update(
-                    "INSERT INTO data.airports (iata_code, name, city, country) VALUES (?, ?, ?, ?) ON CONFLICT (iata_code) DO NOTHING",
+                    "INSERT INTO dictionaries.airports (iata_code, name, city, timezone) VALUES (?, ?, ?, ?) ON CONFLICT (iata_code) DO NOTHING",
                     k, meta[0], meta[1], meta[2]);
             Long id = jdbc.queryForObject(
-                    "SELECT id FROM data.airports WHERE TRIM(iata_code) = ? LIMIT 1",
+                    "SELECT id FROM dictionaries.airports WHERE TRIM(iata_code) = ? LIMIT 1",
                     Long.class, k);
             return id == null ? 1L : id;
         });
     }
 
-    private long resolveAirlineEmployeeId() {
+    private Long resolveAirlineUserId() {
         List<Long> ids = jdbc.query(
-                "SELECT id FROM data.employees WHERE role = 'airline_employee' ORDER BY id LIMIT 1",
+                "SELECT id FROM dictionaries.users WHERE role = 'airline_staff' AND is_active = TRUE ORDER BY id LIMIT 1",
                 (rs, n) -> rs.getLong("id"));
         if (!ids.isEmpty()) return ids.get(0);
-        return jdbc.query("SELECT id FROM data.employees ORDER BY id LIMIT 1", (rs, n) -> rs.getLong("id"))
-                .stream().findFirst().orElse(1L);
+        return jdbc.query("SELECT id FROM dictionaries.users ORDER BY id LIMIT 1", (rs, n) -> rs.getLong("id"))
+                .stream().findFirst().orElse(null);
     }
 
     @Override
@@ -159,7 +161,16 @@ public class JdbcFlightRepository implements FlightRepository {
 
     @Override
     public List<Flight> findAll() {
-        return jdbc.query(SELECT_BASE + " ORDER BY (d.new_departure_time IS NULL), f.id DESC LIMIT 500",
+        return jdbc.query(
+                SELECT_BASE + """
+                        WHERE COALESCE(d.new_departure_time, f.actual_departure, f.scheduled_departure)
+                              >= CURRENT_TIMESTAMP - INTERVAL '2 hours'
+                          AND f.scheduled_departure <= CURRENT_TIMESTAMP + INTERVAL '12 hours'
+                        ORDER BY (COALESCE(d.new_departure_time, f.actual_departure) IS NULL),
+                                 f.scheduled_departure ASC,
+                                 f.id ASC
+                        LIMIT 500
+                        """,
                 JdbcFlightRepository::mapFlight);
     }
 
@@ -169,11 +180,11 @@ public class JdbcFlightRepository implements FlightRepository {
         if (dbId == null || flight.actualDeparture() == null) {
             return;
         }
-        long empId = resolveAirlineEmployeeId();
+        Long userId = resolveAirlineUserId();
         OffsetDateTime newDepUtc = OffsetDateTime.of(flight.actualDeparture(), ZoneOffset.UTC);
         jdbc.update(
-                "INSERT INTO dictionaries.flight_delays (flight_id, delay_minutes, new_departure_time, recorded_by) VALUES (?, ?, ?, ?)",
-                dbId, Math.max(0, flight.delayMinutes()), newDepUtc, empId);
+                "INSERT INTO data.delays (flight_id, delay_minutes, new_departure_time, reason, recorded_by) VALUES (?, ?, ?, ?, ?)",
+                dbId, Math.max(0, flight.delayMinutes()), newDepUtc, flight.delayReason(), userId);
     }
 
     @Override
@@ -198,11 +209,11 @@ public class JdbcFlightRepository implements FlightRepository {
         long id = dbId == null ? 0L : dbId;
 
         if (id > 0 && flight.actualDeparture() != null && !flight.actualDeparture().isBefore(flight.scheduledDeparture())) {
-            long empId = resolveAirlineEmployeeId();
+            Long userId = resolveAirlineUserId();
             OffsetDateTime newDepUtc = OffsetDateTime.of(flight.actualDeparture(), ZoneOffset.UTC);
             jdbc.update(
-                    "INSERT INTO dictionaries.flight_delays (flight_id, delay_minutes, new_departure_time, recorded_by) VALUES (?, ?, ?, ?)",
-                    id, Math.max(0, flight.delayMinutes()), newDepUtc, empId);
+                    "INSERT INTO data.delays (flight_id, delay_minutes, new_departure_time, reason, recorded_by) VALUES (?, ?, ?, ?, ?)",
+                    id, Math.max(0, flight.delayMinutes()), newDepUtc, flight.delayReason(), userId);
         }
 
         return findById("FL-" + id).orElse(flight);
@@ -240,11 +251,10 @@ public class JdbcFlightRepository implements FlightRepository {
                 return flights.size();
             }
         });
-        // Записываем задержки, если они переданы вместе с расписанием
         for (Flight f : flights) {
             if (f.actualDeparture() != null && !f.actualDeparture().isBefore(f.scheduledDeparture()) && f.delayMinutes() > 0) {
                 findByNumberAndDate(f.carrier(), f.flightNumber(), f.flightDate()).ifPresent(saved -> {
-                    saved.applyDelay(f.actualDeparture(), f.delaySource());
+                    saved.applyDelay(f.actualDeparture(), f.delaySource(), f.delayReason());
                     save(saved);
                 });
             }
@@ -268,7 +278,7 @@ public class JdbcFlightRepository implements FlightRepository {
         if (actTs != null) {
             LocalDateTime actual = actTs.toLocalDateTime();
             if (!actual.isBefore(sched)) {
-                fl.applyDelay(actual, DelaySource.MANUAL);
+                fl.applyDelay(actual, DelaySource.MANUAL, rs.getString("delay_reason"));
             }
         }
         return fl;

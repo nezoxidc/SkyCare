@@ -46,6 +46,10 @@ class SpringContextSmokeTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status", is("ok")));
 
+        mvc.perform(get("/api/v1/health"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status", is("ok")));
+
         mvc.perform(get("/api/v1/rules"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.version", is("fap82-p99-v1")))
@@ -255,7 +259,8 @@ class SpringContextSmokeTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.event_id", is("EVT-SMOKE-001")))
                 .andExpect(jsonPath("$.flight_number", is("S71055")))
-                .andExpect(jsonPath("$.surname", is("SMIRNOVA")));
+                .andExpect(jsonPath("$.surname", is("SMIRNOVA")))
+                .andExpect(jsonPath("$.full_name", is("SMIRNOVA ELENA")));
 
         // Повторная отправка того же события -> 409 DUPLICATE_CHECK_IN
         mvc.perform(post("/api/v1/integrations/dcs/check-ins")
@@ -277,6 +282,23 @@ class SpringContextSmokeTest {
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$[0].event_id", is("EVT-SMOKE-001")));
         }
+
+        // Операционная сводка (новая 10-табличная схема) и журнал доступны admin и airline_staff
+        mvc.perform(get("/api/v1/reports/operations")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.hotels").isArray())
+                .andExpect(jsonPath("$.hotel_stays").isArray())
+                .andExpect(jsonPath("$.transfers").isArray())
+                .andExpect(jsonPath("$.transfer_rides").isArray())
+                .andExpect(jsonPath("$.cells").isArray())
+                .andExpect(jsonPath("$.baggage_items").isArray())
+                .andExpect(jsonPath("$.scanned_passes_total", is(0)));
+
+        mvc.perform(get("/api/v1/journal")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$").isArray());
     }
 
     private String login(String user) throws Exception {

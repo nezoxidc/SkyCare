@@ -19,12 +19,6 @@ public final class RequestParams {
         }
     }
 
-    public static LocalDate requireDate(String raw, String name) {
-        LocalDate d = date(raw);
-        if (d == null) throw new AppException(ErrorCode.BAD_REQUEST, "Нужен параметр " + name);
-        return d;
-    }
-
     /** Значение enum в нижнем регистре, как в контракте (delayed, manual_required). Пустое → null. */
     public static <E extends Enum<E>> E enumValue(Class<E> type, String raw, String name) {
         if (raw == null || raw.isBlank()) return null;

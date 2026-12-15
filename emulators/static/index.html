@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>SkyCare — Эмулятор DCS</title>
+  <title>SkyCare — Консоль эмуляторов</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap">
@@ -15,9 +15,9 @@
     <div class="sidebar-brand">
       <div class="brand-row">
         <span class="brand-logo">SkyCare</span>
-        <span class="brand-tag">DCS</span>
+        <span class="brand-tag">EMU</span>
       </div>
-      <div class="brand-sub">Эмулятор поставщика данных</div>
+      <div class="brand-sub">Эмуляторы внешних систем</div>
     </div>
 
     <nav class="nav" role="tablist">
@@ -30,7 +30,32 @@
         <span class="nav-count" id="count-dcs">0</span>
       </button>
 
-      <div class="nav-section-title">Дополнительно</div>
+      <div class="nav-section-title">Партнёры (API)</div>
+      <button class="nav-btn" data-tab="hotels" type="button">
+        <span class="nav-label">
+          <span>Отели (PMS)</span>
+          <span class="nav-sub">Номерной фонд и брони</span>
+        </span>
+        <span class="nav-count" id="count-hotels">0</span>
+      </button>
+
+      <button class="nav-btn" data-tab="transfers" type="button">
+        <span class="nav-label">
+          <span>Трансферы</span>
+          <span class="nav-sub">Шаттлы и посадка</span>
+        </span>
+        <span class="nav-count" id="count-transfers">0</span>
+      </button>
+
+      <button class="nav-btn" data-tab="baggage" type="button">
+        <span class="nav-label">
+          <span>Камера хранения</span>
+          <span class="nav-sub">Ячейки и багаж</span>
+        </span>
+        <span class="nav-count" id="count-baggage">0</span>
+      </button>
+
+      <div class="nav-section-title">Инфраструктура</div>
       <button class="nav-btn" data-tab="notifications" type="button">
         <span class="nav-label">
           <span>SMS / Push шлюз</span>
@@ -41,7 +66,7 @@
 
       <button class="nav-btn" data-tab="logs" type="button">
         <span class="nav-label">
-          <span>Журнал запросов</span>
+          <span>Журнал HTTP</span>
           <span class="nav-sub">История обменов</span>
         </span>
         <span class="nav-count" id="count-logs">0</span>
@@ -192,7 +217,375 @@
       </div>
     </section>
 
-    <!-- TAB 2: SMS / PUSH GATEWAY -->
+    <!-- TAB 2: HOTELS (PMS API) -->
+    <section class="tab-panel" id="tab-hotels">
+      <div class="topbar">
+        <div>
+          <h1 class="page-title">Отели и номерной фонд (PMS)</h1>
+          <p class="page-desc">Синтетический каталог отелей-партнёров, управление квотой номеров и активными бронированиями SkyCare.</p>
+        </div>
+        <div class="topbar-actions">
+          <label class="toggle" id="wrap-hotels-unavail">
+            <input type="checkbox" id="toggle-hotels-unavail">
+            <span>Имитация сбоя 503</span>
+          </label>
+          <button class="btn btn-sm" id="btn-hotels-refresh" type="button">Обновить</button>
+        </div>
+      </div>
+
+      <div class="db-metrics-bar">
+        <div class="db-metric">
+          <div class="db-metric-val" id="stat-hotels-total">—</div>
+          <div class="db-metric-lbl">Отелей (активных / всего)</div>
+        </div>
+        <div class="db-metric">
+          <div class="db-metric-val" id="stat-hotels-rooms">—</div>
+          <div class="db-metric-lbl">Номеров в фонде</div>
+        </div>
+        <div class="db-metric">
+          <div class="db-metric-val" id="stat-hotels-free">—</div>
+          <div class="db-metric-lbl">Свободно номеров</div>
+        </div>
+        <div class="db-metric">
+          <div class="db-metric-val" id="stat-hotels-bookings">—</div>
+          <div class="db-metric-lbl">Активных броней</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Каталог отелей</h2>
+          <span class="card-header-meta">Измените квоту номеров или отключите отель для проверки квот</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Отель / Адрес</th>
+                <th>Аэропорт</th>
+                <th>Партнёр / Телефон</th>
+                <th>Занято / Свободно</th>
+                <th>Всего номеров</th>
+                <th>Статус</th>
+              </tr>
+            </thead>
+            <tbody id="hotels-body">
+              <tr><td colspan="6" class="empty-state">Загрузка списка отелей…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Бронирования номеров</h2>
+          <span class="card-header-meta">Выданные через API <code>/api/hotels/bookings</code></span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>ID брони</th>
+                <th>Отель</th>
+                <th>Пассажир</th>
+                <th>Рейс / PNR</th>
+                <th>Заезд — Выезд</th>
+                <th>Статус</th>
+                <th>Действие</th>
+              </tr>
+            </thead>
+            <tbody id="hotels-bookings-body">
+              <tr><td colspan="7" class="empty-state">Бронирований пока нет</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Добавить отель</h2>
+        </div>
+        <div class="card-body">
+          <form id="form-add-hotel" class="form-grid">
+            <div class="field">
+              <label for="h-name">Название</label>
+              <input id="h-name" type="text" placeholder="Пулково Гранд" required>
+            </div>
+            <div class="field">
+              <label for="h-airport">Аэропорт (IATA)</label>
+              <input id="h-airport" type="text" maxlength="3" placeholder="LED" required>
+            </div>
+            <div class="field">
+              <label for="h-city">Город</label>
+              <input id="h-city" type="text" placeholder="Санкт-Петербург" required>
+            </div>
+            <div class="field">
+              <label for="h-address">Адрес</label>
+              <input id="h-address" type="text" placeholder="Пулковское ш., 41" required>
+            </div>
+            <div class="field">
+              <label for="h-rooms">Всего номеров</label>
+              <input id="h-rooms" type="number" min="1" max="5000" value="30" required>
+            </div>
+            <div class="field">
+              <label for="h-partner">Партнёр</label>
+              <input id="h-partner" type="text" placeholder="SkyCare Hotels">
+            </div>
+            <div class="field">
+              <label for="h-phone">Телефон</label>
+              <input id="h-phone" type="text" placeholder="+78123000000">
+            </div>
+            <div class="field">
+              <button class="btn btn-navy" type="submit">Добавить отель</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: TRANSFERS API -->
+    <section class="tab-panel" id="tab-transfers">
+      <div class="topbar">
+        <div>
+          <h1 class="page-title">Трансферы и шаттлы</h1>
+          <p class="page-desc">Управление расписанием синтетических шаттлов, вместимостью транспорта и посадкой пассажиров.</p>
+        </div>
+        <div class="topbar-actions">
+          <label class="toggle" id="wrap-transfers-unavail">
+            <input type="checkbox" id="toggle-transfers-unavail">
+            <span>Имитация сбоя 503</span>
+          </label>
+          <button class="btn btn-sm" id="btn-transfers-refresh" type="button">Обновить</button>
+        </div>
+      </div>
+
+      <div class="db-metrics-bar">
+        <div class="db-metric">
+          <div class="db-metric-val" id="stat-tr-total">—</div>
+          <div class="db-metric-lbl">Шаттлов в расписании</div>
+        </div>
+        <div class="db-metric">
+          <div class="db-metric-val" id="stat-tr-cap">—</div>
+          <div class="db-metric-lbl">Мест всего</div>
+        </div>
+        <div class="db-metric">
+          <div class="db-metric-val" id="stat-tr-free">—</div>
+          <div class="db-metric-lbl">Свободно мест</div>
+        </div>
+        <div class="db-metric">
+          <div class="db-metric-val" id="stat-tr-assigned">—</div>
+          <div class="db-metric-lbl">Активных посадок</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Рейсы шаттлов</h2>
+          <span class="card-header-meta">Редактируйте вместимость или статус шаттла прямо в таблице</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Шаттл / ТС</th>
+                <th>Аэропорт / Напр.</th>
+                <th>Маршрут / Отправление</th>
+                <th>Занято / Свободно</th>
+                <th>Вместимость</th>
+                <th>Статус</th>
+              </tr>
+            </thead>
+            <tbody id="transfers-body">
+              <tr><td colspan="6" class="empty-state">Загрузка списка шаттлов…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Назначения пассажиров</h2>
+          <span class="card-header-meta">Оформленные через API <code>/api/transfers/assignments</code></span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>ID назначения</th>
+                <th>Шаттл / Маршрут</th>
+                <th>Пассажир</th>
+                <th>Рейс / PNR</th>
+                <th>Статус</th>
+                <th>Действие</th>
+              </tr>
+            </thead>
+            <tbody id="transfers-assignments-body">
+              <tr><td colspan="6" class="empty-state">Назначений пока нет</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Добавить шаттл</h2>
+        </div>
+        <div class="card-body">
+          <form id="form-add-transfer" class="form-grid">
+            <div class="field">
+              <label for="tr-airport">Аэропорт (IATA)</label>
+              <input id="tr-airport" type="text" maxlength="3" placeholder="LED" required>
+            </div>
+            <div class="field">
+              <label for="tr-direction">Направление</label>
+              <select id="tr-direction">
+                <option value="to_hotel">В отель</option>
+                <option value="to_airport">В аэропорт</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="tr-vehicle">Номер ТС</label>
+              <input id="tr-vehicle" type="text" placeholder="А777АА78" required>
+            </div>
+            <div class="field">
+              <label for="tr-dep-loc">Пункт отправления</label>
+              <input id="tr-dep-loc" type="text" placeholder="Терминал 1, выход 3" required>
+            </div>
+            <div class="field">
+              <label for="tr-arr-loc">Пункт прибытия</label>
+              <input id="tr-arr-loc" type="text" placeholder="Отель Аэро Плаза" required>
+            </div>
+            <div class="field">
+              <label for="tr-dep-time">Время отправления</label>
+              <input id="tr-dep-time" type="datetime-local" required>
+            </div>
+            <div class="field">
+              <label for="tr-cap">Мест</label>
+              <input id="tr-cap" type="number" min="1" max="200" value="18" required>
+            </div>
+            <div class="field">
+              <button class="btn btn-navy" type="submit">Добавить шаттл</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: BAGGAGE STORAGE API -->
+    <section class="tab-panel" id="tab-baggage">
+      <div class="topbar">
+        <div>
+          <h1 class="page-title">Камера хранения багажа</h1>
+          <p class="page-desc">Синтетические ячейки хранения, настройка лимитов веса, техобслуживание и выдача багажа пассажирам.</p>
+        </div>
+        <div class="topbar-actions">
+          <label class="toggle" id="wrap-baggage-unavail">
+            <input type="checkbox" id="toggle-baggage-unavail">
+            <span>Имитация сбоя 503</span>
+          </label>
+          <button class="btn btn-sm" id="btn-baggage-refresh" type="button">Обновить</button>
+        </div>
+      </div>
+
+      <div class="db-metrics-bar">
+        <div class="db-metric">
+          <div class="db-metric-val" id="stat-bag-total">—</div>
+          <div class="db-metric-lbl">Ячеек всего</div>
+        </div>
+        <div class="db-metric">
+          <div class="db-metric-val" id="stat-bag-free">—</div>
+          <div class="db-metric-lbl">Свободно</div>
+        </div>
+        <div class="db-metric">
+          <div class="db-metric-val" id="stat-bag-occupied">—</div>
+          <div class="db-metric-lbl">Занято</div>
+        </div>
+        <div class="db-metric">
+          <div class="db-metric-val" id="stat-bag-maint">—</div>
+          <div class="db-metric-lbl">На обслуживании</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Ячейки камеры хранения</h2>
+          <span class="card-header-meta">Переводите свободные ячейки на обслуживание или меняйте лимит веса</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Ячейка</th>
+                <th>Аэропорт</th>
+                <th>Расположение</th>
+                <th>Макс. вес, кг</th>
+                <th>Текущий багаж</th>
+                <th>Статус / Управление</th>
+              </tr>
+            </thead>
+            <tbody id="baggage-cells-body">
+              <tr><td colspan="6" class="empty-state">Загрузка списка ячеек…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Багаж на хранении</h2>
+          <span class="card-header-meta">Принятый через API <code>/api/baggage/store</code></span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>ID хранения</th>
+                <th>Ячейка / Зона</th>
+                <th>Бирка / Вес</th>
+                <th>Пассажир</th>
+                <th>Рейс / PNR</th>
+                <th>Статус / Приём</th>
+                <th>Действие</th>
+              </tr>
+            </thead>
+            <tbody id="baggage-stored-body">
+              <tr><td colspan="7" class="empty-state">Принятого багажа пока нет</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Добавить ячейку</h2>
+        </div>
+        <div class="card-body">
+          <form id="form-add-cell" class="form-grid">
+            <div class="field">
+              <label for="bg-cell-number">Номер ячейки</label>
+              <input id="bg-cell-number" type="text" placeholder="A-04" required>
+            </div>
+            <div class="field">
+              <label for="bg-airport">Аэропорт (IATA)</label>
+              <input id="bg-airport" type="text" maxlength="3" placeholder="LED" required>
+            </div>
+            <div class="field">
+              <label for="bg-location">Расположение</label>
+              <input id="bg-location" type="text" placeholder="Терминал 1, сектор A" required>
+            </div>
+            <div class="field">
+              <label for="bg-weight">Макс. вес, кг</label>
+              <input id="bg-weight" type="number" min="5" max="150" step="1" value="30" required>
+            </div>
+            <div class="field">
+              <button class="btn btn-navy" type="submit">Добавить ячейку</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 5: SMS / PUSH GATEWAY -->
     <section class="tab-panel" id="tab-notifications">
       <div class="topbar">
         <div>
@@ -259,24 +652,27 @@
       </div>
     </section>
 
-    <!-- TAB 3: REQUEST LOGS -->
+    <!-- TAB 6: HTTP REQUEST LOGS -->
     <section class="tab-panel" id="tab-logs">
       <div class="topbar">
         <div>
-          <h1 class="page-title">Журнал запросов</h1>
-          <p class="page-desc">История обменов эмулятора DCS и шлюза уведомлений в реальном времени.</p>
+          <h1 class="page-title">Журнал HTTP</h1>
+          <p class="page-desc">История обменов эмуляторов DCS, партнёрских API и шлюза уведомлений в реальном времени.</p>
         </div>
         <div class="topbar-actions">
-          <select id="log-filter" class="btn">
-            <option value="">Все модули</option>
-            <option value="dcs">Поток DCS</option>
-            <option value="notifications">SMS / Push шлюз</option>
-          </select>
           <button class="btn btn-danger" id="btn-clear-logs" type="button">Очистить журнал</button>
         </div>
       </div>
 
       <div class="card">
+        <div class="filter-chips" id="log-filter-chips" role="group" aria-label="Фильтр модулей">
+          <button class="filter-chip active" type="button" data-log-sys="">Все</button>
+          <button class="filter-chip" type="button" data-log-sys="dcs">DCS</button>
+          <button class="filter-chip" type="button" data-log-sys="hotels">Отели</button>
+          <button class="filter-chip" type="button" data-log-sys="transfers">Трансферы</button>
+          <button class="filter-chip" type="button" data-log-sys="baggage">Камера хранения</button>
+          <button class="filter-chip" type="button" data-log-sys="notifications">SMS / Push</button>
+        </div>
         <div id="logs-list"></div>
       </div>
     </section>
@@ -287,5 +683,6 @@
 
 <script src="/static/app.js"></script>
 <script src="/static/dcs-tab.js"></script>
+<script src="/static/partners-tab.js"></script>
 </body>
 </html>

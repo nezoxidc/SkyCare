@@ -1,7 +1,10 @@
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app.routers.baggage import baggage_store
+from app.routers.hotels import hotel_store
 from app.routers.notifications import notif_store
+from app.routers.transfers import transfer_store
 from app.store import store
 
 client = TestClient(app)
@@ -10,27 +13,339 @@ client = TestClient(app)
 def setup_function() -> None:
     store.reset()
     notif_store.reset()
+    hotel_store.reset()
+    transfer_store.reset()
+    baggage_store.reset()
 
 
-def test_health_and_admin_state() -> None:
+def test_health_admin_state_and_reset() -> None:
     res = client.get("/health")
     assert res.status_code == 200
     body = res.json()
     assert body["status"] == "ok"
     assert "dcs" in body["emulators"]
+    assert "hotels" in body["emulators"]
+    assert "transfers" in body["emulators"]
+    assert "baggage" in body["emulators"]
     assert "notifications" in body["emulators"]
+    assert body["emulators"]["hotels"]["available"] is True
+    assert body["emulators"]["transfers"]["available"] is True
+    assert body["emulators"]["baggage"]["available"] is True
     assert "pms" not in body["emulators"]
     assert "transfer" not in body["emulators"]
 
     state = client.get("/api/admin/state")
     assert state.status_code == 200
-    assert "logs" in state.json()
+    state_body = state.json()
+    assert "logs" in state_body
+    assert "hotels" in state_body
+    assert "transfers" in state_body
+    assert "baggage" in state_body
+
+    # Mutate all partner stores and verify /api/reset restores defaults
+    client.put("/api/hotels/settings", json={"simulate_unavailable": True})
+    client.put("/api/transfers/settings", json={"simulate_unavailable": True})
+    client.put("/api/baggage/settings", json={"simulate_unavailable": True})
+    client.post("/api/hotels", json={"name": "Temp Hotel", "airport_iata": "LED", "total_rooms": 5})
+
+    reset_res = client.post("/api/reset")
+    assert reset_res.status_code == 200
+    assert reset_res.json()["status"] == "reset"
+
+    hotels_after = client.get("/api/hotels").json()
+    assert hotels_after["simulate_unavailable"] is False
+    assert len(hotels_after["hotels"]) == 3
+    assert client.get("/api/transfers").json()["simulate_unavailable"] is False
+    assert client.get("/api/baggage/cells").json()["simulate_unavailable"] is False
 
 
-def test_removed_providers_return_404() -> None:
+def test_removed_legacy_providers_return_404() -> None:
     assert client.get("/api/pms/hotels").status_code == 404
     assert client.get("/api/transfer/orders").status_code == 404
     assert client.get("/api/board/flights").status_code == 404
+
+
+def test_hotels_crud_booking_exhaustion_cancel_and_503() -> None:
+    initial = client.get("/api/hotels")
+    assert initial.status_code == 200
+    body = initial.json()
+    assert body["simulate_unavailable"] is False
+    assert len(body["hotels"]) == 3
+    assert body["bookings"] == []
+
+    led_only = client.get("/api/hotels", params={"airport_iata": "led"}).json()
+    assert len(led_only["hotels"]) == 1
+    assert led_only["hotels"][0]["id"] == "HT-01"
+    assert led_only["hotels"][0]["free_rooms"] == 40
+
+    # Create synthetic hotel
+    created = client.post(
+        "/api/hotels",
+        json={"name": "Тест Плаза", "airport_iata": "LED", "total_rooms": 1},
+    )
+    assert created.status_code == 200
+    new_hotel = created.json()
+    assert new_hotel["name"] == "Тест Плаза"
+    assert new_hotel["airport_iata"] == "LED"
+    assert new_hotel["total_rooms"] == 1
+    assert new_hotel["free_rooms"] == 1
+    assert new_hotel["active"] is True
+
+    # Patch hotel
+    patched = client.patch(
+        f"/api/hotels/{new_hotel['id']}",
+        json={"total_rooms": 1, "contact_phone": "+7 (812) 999-00-00"},
+    )
+    assert patched.status_code == 200
+    assert patched.json()["contact_phone"] == "+7 (812) 999-00-00"
+    assert client.patch("/api/hotels/HT-999", json={"active": False}).status_code == 404
+
+    # Book specific hotel with 1 room -> succeeds, second booking -> 409 NO_ROOMS_AVAILABLE
+    bk1 = client.post(
+        "/api/hotels/bookings",
+        json={
+            "hotel_id": new_hotel["id"],
+            "passenger_name": "IVANOV IVAN",
+            "flight_number": "S71042",
+            "pnr": "ABC123",
+            "check_in": "2026-12-15",
+            "check_out": "2026-12-16",
+        },
+    )
+    assert bk1.status_code == 200
+    bk1_body = bk1.json()
+    assert bk1_body["booking_id"].startswith("BRN-")
+    assert bk1_body["hotel_id"] == new_hotel["id"]
+    assert bk1_body["hotel_name"] == "Тест Плаза"
+    assert bk1_body["status"] == "booked"
+
+    bk2 = client.post(
+        "/api/hotels/bookings",
+        json={"hotel_id": new_hotel["id"], "passenger_name": "PETROV PETR"},
+    )
+    assert bk2.status_code == 409
+    assert bk2.json()["error"]["code"] == "NO_ROOMS_AVAILABLE"
+
+    # Cancel frees room -> booking succeeds again
+    cancel = client.post(f"/api/hotels/bookings/{bk1_body['booking_id']}/cancel")
+    assert cancel.status_code == 200
+    assert cancel.json()["status"] == "cancelled"
+
+    bk3 = client.post(
+        "/api/hotels/bookings",
+        json={"hotel_id": new_hotel["id"], "passenger_name": "PETROV PETR"},
+    )
+    assert bk3.status_code == 200
+
+    # Unconfigured S7 spoke falls back to first active hotel with free rooms
+    bk_spoke = client.post(
+        "/api/hotels/bookings",
+        json={"airport_iata": "AER", "passenger_name": "SIDOROV SERGEY"},
+    )
+    assert bk_spoke.status_code == 200
+    assert bk_spoke.json()["hotel_id"] == "HT-01"
+
+    # Simulate 503 outage
+    client.put("/api/hotels/settings", json={"simulate_unavailable": True})
+    outage = client.post(
+        "/api/hotels/bookings",
+        json={"airport_iata": "LED", "passenger_name": "SMIRNOV SERGEY"},
+    )
+    assert outage.status_code == 503
+    assert outage.json()["error"]["code"] == "HOTEL_API_UNAVAILABLE"
+
+    logs = client.get("/api/logs", params={"system": "hotels"}).json()
+    assert any(entry["status_code"] == 503 for entry in logs)
+    assert any(entry["status_code"] == 409 for entry in logs)
+
+
+def test_transfers_crud_assignment_exhaustion_cancel_and_503() -> None:
+    initial = client.get("/api/transfers")
+    assert initial.status_code == 200
+    body = initial.json()
+    assert body["simulate_unavailable"] is False
+    assert len(body["transfers"]) == 4
+
+    filtered = client.get("/api/transfers", params={"airport_iata": "LED", "direction": "to_airport"}).json()
+    assert len(filtered["transfers"]) == 1
+    assert filtered["transfers"][0]["id"] == "TR-02"
+
+    # Create synthetic shuttle
+    created = client.post(
+        "/api/transfers",
+        json={"vehicle_number": "Т999ТТ78", "airport_iata": "LED", "capacity": 12},
+    )
+    assert created.status_code == 200
+    new_tr = created.json()
+    assert new_tr["vehicle_number"] == "Т999ТТ78"
+    assert new_tr["capacity"] == 12
+    assert new_tr["free_seats"] == 12
+    assert new_tr["direction"] == "to_hotel"
+
+    # Patch capacity to 1 and status to boarding
+    patched = client.patch(
+        f"/api/transfers/{new_tr['id']}",
+        json={"capacity": 1, "status": "boarding", "departure_time": "02:15"},
+    )
+    assert patched.status_code == 200
+    assert patched.json()["capacity"] == 1
+    assert patched.json()["status"] == "boarding"
+    assert patched.json()["departure_time"] == "02:15"
+    assert client.patch("/api/transfers/TR-999", json={"capacity": 5}).status_code == 404
+
+    # Assign 1 passenger -> succeeds, 2nd -> 409 NO_SEATS_AVAILABLE
+    as1 = client.post(
+        "/api/transfers/assignments",
+        json={
+            "transfer_id": new_tr["id"],
+            "passenger_name": "IVANOV IVAN",
+            "flight_number": "S71042",
+            "pnr": "ABC123",
+        },
+    )
+    assert as1.status_code == 200
+    as1_body = as1.json()
+    assert as1_body["assignment_id"].startswith("TRN-")
+    assert as1_body["transfer_id"] == new_tr["id"]
+    assert as1_body["vehicle_number"] == "Т999ТТ78"
+    assert as1_body["status"] == "assigned"
+
+    as2 = client.post(
+        "/api/transfers/assignments",
+        json={"transfer_id": new_tr["id"], "passenger_name": "PETROV PETR"},
+    )
+    assert as2.status_code == 409
+    assert as2.json()["error"]["code"] == "NO_SEATS_AVAILABLE"
+
+    # Cancel frees seat
+    cancel = client.post(f"/api/transfers/assignments/{as1_body['assignment_id']}/cancel")
+    assert cancel.status_code == 200
+    assert cancel.json()["status"] == "cancelled"
+
+    # Departed shuttle rejects new assignments
+    client.patch(f"/api/transfers/{new_tr['id']}", json={"status": "departed"})
+    as_dep = client.post(
+        "/api/transfers/assignments",
+        json={"transfer_id": new_tr["id"], "passenger_name": "PETROV PETR"},
+    )
+    assert as_dep.status_code == 409
+    assert as_dep.json()["error"]["code"] == "NO_SEATS_AVAILABLE"
+
+    # Auto-pick by airport_iata + direction
+    as_auto = client.post(
+        "/api/transfers/assignments",
+        json={"airport_iata": "DME", "direction": "to_hotel", "passenger_name": "SIDOROV SERGEY"},
+    )
+    assert as_auto.status_code == 200
+    assert as_auto.json()["transfer_id"] == "TR-03"
+
+    # Simulate 503 outage
+    client.put("/api/transfers/settings", json={"simulate_unavailable": True})
+    outage = client.post(
+        "/api/transfers/assignments",
+        json={"airport_iata": "LED", "direction": "to_hotel", "passenger_name": "SMIRNOV SERGEY"},
+    )
+    assert outage.status_code == 503
+    assert outage.json()["error"]["code"] == "TRANSFER_API_UNAVAILABLE"
+
+    logs = client.get("/api/logs", params={"system": "transfers"}).json()
+    assert any(entry["status_code"] == 503 for entry in logs)
+
+
+def test_baggage_crud_store_exhaustion_release_and_503() -> None:
+    initial = client.get("/api/baggage/cells")
+    assert initial.status_code == 200
+    body = initial.json()
+    assert body["simulate_unavailable"] is False
+    assert len(body["cells"]) == 6
+
+    ovb_cells = client.get("/api/baggage/cells", params={"airport_iata": "OVB"}).json()
+    assert len(ovb_cells["cells"]) == 1
+    assert ovb_cells["cells"][0]["id"] == "CELL-06"
+
+    # Create synthetic cell
+    created = client.post(
+        "/api/baggage/cells",
+        json={"cell_number": "Z-99", "airport_iata": "LED", "max_weight_kg": 45},
+    )
+    assert created.status_code == 200
+    new_cell = created.json()
+    assert new_cell["cell_number"] == "Z-99"
+    assert new_cell["max_weight_kg"] == 45.0
+    assert new_cell["status"] == "available"
+
+    # Patch cell to maintenance and back
+    maint = client.patch(f"/api/baggage/cells/{new_cell['id']}", json={"status": "maintenance"})
+    assert maint.status_code == 200
+    assert maint.json()["status"] == "maintenance"
+
+    # Attempting to store explicitly in maintenance cell -> 409
+    fail_maint = client.post(
+        "/api/baggage/store",
+        json={"cell_id": new_cell["id"], "passenger_name": "IVANOV IVAN", "weight_kg": 20.0},
+    )
+    assert fail_maint.status_code == 409
+    assert fail_maint.json()["error"]["code"] == "NO_CELLS_AVAILABLE"
+
+    # Re-enable cell
+    client.patch(f"/api/baggage/cells/{new_cell['id']}", json={"status": "available"})
+    assert client.patch("/api/baggage/cells/CELL-999", json={"status": "maintenance"}).status_code == 404
+
+    # Heavy bag (42 kg) in LED selects Z-99 (45 kg) because A-01..A-03 are <= 35 kg
+    st1 = client.post(
+        "/api/baggage/store",
+        json={
+            "airport_iata": "LED",
+            "passenger_name": "IVANOV IVAN",
+            "flight_number": "S71042",
+            "pnr": "ABC123",
+            "weight_kg": 42.0,
+            "baggage_type": "oversize",
+        },
+    )
+    assert st1.status_code == 200
+    st1_body = st1.json()
+    assert st1_body["storage_id"].startswith("LCK-")
+    assert st1_body["cell_id"] == new_cell["id"]
+    assert st1_body["cell_number"] == "Z-99"
+    assert st1_body["status"] == "stored"
+    assert st1_body["baggage_tag"]
+
+    # Trying to put occupied cell into maintenance -> 409 CELL_OCCUPIED
+    occ_patch = client.patch(f"/api/baggage/cells/{new_cell['id']}", json={"status": "maintenance"})
+    assert occ_patch.status_code == 409
+    assert occ_patch.json()["error"]["code"] == "CELL_OCCUPIED"
+
+    # Second 42 kg bag in LED -> 409 NO_CELLS_AVAILABLE
+    st2 = client.post(
+        "/api/baggage/store",
+        json={"airport_iata": "LED", "passenger_name": "PETROV PETR", "weight_kg": 42.0},
+    )
+    assert st2.status_code == 409
+    assert st2.json()["error"]["code"] == "NO_CELLS_AVAILABLE"
+
+    # Release frees cell back to available
+    rel = client.post(f"/api/baggage/store/{st1_body['storage_id']}/release")
+    assert rel.status_code == 200
+    assert rel.json()["status"] == "returned"
+
+    cells_after = client.get("/api/baggage/cells", params={"airport_iata": "LED"}).json()["cells"]
+    z99 = next(c for c in cells_after if c["id"] == new_cell["id"])
+    assert z99["status"] == "available"
+    assert z99["occupant_name"] is None
+    assert z99["baggage_tag"] is None
+
+    # Simulate 503 outage
+    client.put("/api/baggage/settings", json={"simulate_unavailable": True})
+    outage = client.post(
+        "/api/baggage/store",
+        json={"airport_iata": "LED", "passenger_name": "SMIRNOV SERGEY", "weight_kg": 15.0},
+    )
+    assert outage.status_code == 503
+    assert outage.json()["error"]["code"] == "BAGGAGE_API_UNAVAILABLE"
+
+    logs = client.get("/api/logs", params={"system": "baggage"}).json()
+    assert any(entry["status_code"] == 503 for entry in logs)
 
 
 def test_notifications_gateway_and_503_simulation() -> None:
@@ -71,10 +386,9 @@ def test_dcs_push_flights_requires_airline_token() -> None:
 def test_ui_and_swagger_protected() -> None:
     index = client.get("/")
     assert index.status_code == 200
-    assert "Поставщик данных DCS" in index.text
+    assert "SkyCare" in index.text
+    assert "DCS" in index.text
     assert "SMS / Push шлюз" in index.text
-    assert "Система отеля (PMS)" not in index.text
-    assert "Служба трансфера" not in index.text
 
     assert client.get("/static/app.js").status_code == 200
     assert client.get("/static/dcs-tab.js").status_code == 200
@@ -91,7 +405,15 @@ def test_ui_and_swagger_protected() -> None:
     ok_docs = client.get("/docs", auth=("swagger", "skycare-docs-dev"))
     assert ok_docs.status_code == 200
     assert "noindex" in ok_docs.headers.get("x-robots-tag", "")
-    assert client.get("/openapi.json", auth=("swagger", "skycare-docs-dev")).status_code == 200
+    openapi = client.get("/openapi.json", auth=("swagger", "skycare-docs-dev"))
+    assert openapi.status_code == 200
+    paths = openapi.json()["paths"]
+    assert "/api/hotels" in paths
+    assert "/api/hotels/bookings" in paths
+    assert "/api/transfers" in paths
+    assert "/api/transfers/assignments" in paths
+    assert "/api/baggage/cells" in paths
+    assert "/api/baggage/store" in paths
 
 
 def test_dcs_status_and_generator_logic(tmp_path) -> None:
@@ -101,20 +423,22 @@ def test_dcs_status_and_generator_logic(tmp_path) -> None:
     assert "running" in body
     assert "dataset" in body
 
+    from datetime import datetime, timedelta, timezone
     from scripts.generate_s7_dataset import generate_all
 
     meta = generate_all(
         out_dir=tmp_path,
         passengers_count=50,
-        flights_per_day=3,
+        flights_per_day=24,
         days=2,
-        checkins_days=1,
-        pax_per_flight=10,
+        pax_per_flight=5,
         seed=7,
+        checkins_window_hours=12,
     )
     assert meta["passengers_count"] == 50
-    assert meta["flights_count"] == 6
-    assert meta["check_ins_count"] == 30
+    assert meta["flights_count"] == 48
+    assert meta["check_ins_count"] > 0
+    assert meta["check_ins_window_hours"] == 12
     assert (tmp_path / "passengers.json").exists()
     assert (tmp_path / "flights.json").exists()
     assert (tmp_path / "check_ins.json").exists()
@@ -122,8 +446,34 @@ def test_dcs_status_and_generator_logic(tmp_path) -> None:
 
     import json
 
+    flights_by_key = {
+        (f["flight_number"], f["flight_date"]): datetime.fromisoformat(f["scheduled_departure"])
+        for f in json.loads((tmp_path / "flights.json").read_text(encoding="utf-8"))
+    }
     check_ins = json.loads((tmp_path / "check_ins.json").read_text(encoding="utf-8"))
-    assert len(check_ins) == 30
-    assert "TEL:+" in check_ins[0]["barcode"]
-    assert check_ins[0]["passenger"]["phone"] in check_ins[0]["barcode"]
+    assert len(check_ins) == meta["check_ins_count"]
+    now_utc = datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
+    for item in check_ins:
+        dep = flights_by_key[(item["flight_number"], item["flight_date"])]
+        assert now_utc <= dep <= now_utc + timedelta(hours=12, minutes=1)
+
+    first = check_ins[0]
+    assert "flight" not in first
+    assert first["event_id"].startswith("S7-EVT-")
+    assert first["flight_number"].startswith("S7")
+    assert first["flight_date"]
+    assert first["pnr"]
+    assert first["seat"]
+    assert first["full_name"] == first["passenger"]["full_name"]
+    assert first["phone"] == first["passenger"]["phone"]
+    assert first["phone"].startswith("+")
+    assert "TEL:+" in first["barcode"]
+    assert first["phone"] in first["barcode"]
     assert "seed_sql" not in meta["files"]
+
+
+def test_swagger_can_be_disabled(monkeypatch) -> None:
+    monkeypatch.setenv("SWAGGER_ENABLED", "false")
+    for path in ("/docs", "/redoc", "/openapi.json"):
+        res = client.get(path, auth=("swagger", "skycare-docs-dev"))
+        assert res.status_code == 404

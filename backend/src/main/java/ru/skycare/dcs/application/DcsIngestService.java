@@ -45,8 +45,7 @@ public class DcsIngestService {
                                 + " не найден в системе. Данные о рейсах загружает исключительно сотрудник авиакомпании.",
                         Map.of("flight_number", checkIn.flightNumber(), "flight_date", checkIn.flightDate().toString())));
 
-        long passengerId = repo.upsertPassenger(checkIn.passenger());
-        Optional<StoredCheckIn> inserted = repo.insertCheckInIfAbsent(flightId, passengerId, checkIn);
+        Optional<StoredCheckIn> inserted = repo.insertCheckInIfAbsent(flightId, checkIn);
         if (inserted.isEmpty()) {
             duplicatesRejected.incrementAndGet();
             throw new AppException(
@@ -64,7 +63,8 @@ public class DcsIngestService {
                 stored.pnr(),
                 stored.seat(),
                 true,
-                stored.provider()));
+                stored.provider(),
+                stored.phone()));
         return stored;
     }
 

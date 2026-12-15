@@ -49,7 +49,7 @@ public class ServiceIssuer {
         }
 
         int number = ids.next("SRV");
-        Allocation allocation = provisioners.allocate(type, flight, number);
+        Allocation allocation = provisioners.allocate(type, c, flight, number);
         LocalDateTime now = LocalDateTime.now(clock).truncatedTo(ChronoUnit.SECONDS);
         ServiceOrder order = ServiceOrder.open(number, c.id(), type, right.reasonCode(), allocation, now);
 

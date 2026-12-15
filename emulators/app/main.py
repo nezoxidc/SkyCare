@@ -13,7 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from app.routers import dcs, meta, notifications
+from app.routers import baggage, dcs, hotels, meta, notifications, transfers
 from app.store import DomainError, store
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -53,12 +53,12 @@ def _check_basic_auth(auth_header: str | None) -> bool:
 
 
 app = FastAPI(
-    title="SkyCare — Эмулятор DCS и шлюз уведомлений",
+    title="SkyCare — Эмуляторы DCS, партнёров и шлюз уведомлений",
     description=(
-        "Эмулятор поставщика данных DCS (генерация датасета и потоковая передача регистраций пассажиров "
-        "в SkyCare) и шлюз SMS / push уведомлений."
+        "Эмуляторы внешних систем для SkyCare: поставщик данных DCS (S7), отели (PMS API), "
+        "служба трансферов, камера хранения / багаж и шлюз SMS / push уведомлений."
     ),
-    version="1.2.0",
+    version="1.4.0",
 )
 
 app.add_middleware(
@@ -102,6 +102,12 @@ async def swagger_auth_middleware(request: Request, call_next) -> Response:
 def _detect_system(path: str) -> str | None:
     if path.startswith("/api/dcs"):
         return "dcs"
+    if path.startswith("/api/hotels"):
+        return "hotels"
+    if path.startswith("/api/transfers"):
+        return "transfers"
+    if path.startswith("/api/baggage"):
+        return "baggage"
     if path.startswith("/api/notifications"):
         return "notifications"
     return None
@@ -174,6 +180,9 @@ async def handle_domain_error(_request: Request, exc: DomainError) -> JSONRespon
 
 
 app.include_router(dcs.router)
+app.include_router(hotels.router)
+app.include_router(transfers.router)
+app.include_router(baggage.router)
 app.include_router(notifications.router)
 app.include_router(meta.router)
 

@@ -14,7 +14,6 @@ import ru.skycare.dcs.application.DcsIngestSettings;
 import ru.skycare.dcs.domain.IngestRepository;
 import ru.skycare.dcs.infra.InMemoryIngestRepository;
 import ru.skycare.dcs.infra.JdbcIngestRepository;
-import ru.skycare.entitlement.application.EntitlementService;
 import ru.skycare.entitlement.domain.Rules;
 import ru.skycare.flight.domain.FlightRepository;
 import ru.skycare.flight.infra.InMemoryFlightRepository;
@@ -24,6 +23,8 @@ import ru.skycare.journal.infra.InMemoryJournalRepository;
 import ru.skycare.journal.infra.JdbcJournalRepository;
 import ru.skycare.notification.application.NotificationGateway;
 import ru.skycare.notification.infra.HttpNotificationGateway;
+import ru.skycare.partner.client.application.PartnerEmulatorClient;
+import ru.skycare.partner.client.infra.HttpPartnerEmulatorClient;
 import ru.skycare.report.domain.OperationsRepository;
 import ru.skycare.report.infra.InMemoryOperationsRepository;
 import ru.skycare.report.infra.JdbcOperationsRepository;
@@ -31,7 +32,8 @@ import ru.skycare.report.infra.JdbcOperationsRepository;
 /** Связывает настройки из файла с типами модулей: сами модули про Spring-конфигурацию ничего не знают. */
 @Configuration
 @EnableConfigurationProperties({
-        RulesProperties.class, CaseProperties.class, DcsProperties.class, NotificationProperties.class
+        RulesProperties.class, CaseProperties.class, DcsProperties.class,
+        NotificationProperties.class, PartnerEmulatorProperties.class
 })
 public class AppConfig {
 
@@ -68,7 +70,7 @@ public class AppConfig {
     }
 
     /**
-     * При подключённой PostgreSQL табло рейсов работает напрямую с таблицами flights и flight_delays.
+     * При подключённой PostgreSQL табло рейсов работает напрямую с таблицами data.flights и data.delays.
      * В изолированных тестах без БД используется InMemoryFlightRepository.
      */
     @Bean
@@ -84,9 +86,18 @@ public class AppConfig {
     }
 
     @Bean
-    public OperationsRepository operationsRepository(ObjectProvider<JdbcTemplate> jdbcProvider) {
+    public PartnerEmulatorClient partnerEmulatorClient(PartnerEmulatorProperties p, ObjectMapper mapper) {
+        return new HttpPartnerEmulatorClient(
+                p.baseUrl(), p.effectiveConnectTimeoutMs(), p.effectiveReadTimeoutMs(), mapper);
+    }
+
+    @Bean
+    public OperationsRepository operationsRepository(ObjectProvider<JdbcTemplate> jdbcProvider,
+                                                     PartnerEmulatorClient partnerClient) {
         JdbcTemplate jdbc = jdbcProvider.getIfAvailable();
-        return jdbc != null ? new JdbcOperationsRepository(jdbc) : new InMemoryOperationsRepository();
+        return jdbc != null
+                ? new JdbcOperationsRepository(jdbc, partnerClient)
+                : new InMemoryOperationsRepository(partnerClient);
     }
 
     @Bean
@@ -95,8 +106,7 @@ public class AppConfig {
     }
 
     @Bean
-    public JdbcCaseAuditListener jdbcCaseAuditListener(
-            ObjectProvider<JdbcTemplate> jdbcProvider, FlightRepository flights, EntitlementService entitlements) {
-        return new JdbcCaseAuditListener(jdbcProvider.getIfAvailable(), flights, entitlements);
+    public JdbcCaseAuditListener jdbcCaseAuditListener(ObjectProvider<JdbcTemplate> jdbcProvider) {
+        return new JdbcCaseAuditListener(jdbcProvider.getIfAvailable());
     }
 }

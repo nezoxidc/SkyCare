@@ -7,6 +7,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import ru.skycare.dcs.domain.DcsProvider;
 import ru.skycare.dcs.domain.IngestCheckIn;
+import ru.skycare.dcs.domain.IngestPassenger;
 
 public record IngestCheckInRequest(
         @NotBlank String eventId,
@@ -19,14 +20,22 @@ public record IngestCheckInRequest(
         String sequenceNumber,
         @NotBlank String barcode,
         DcsProvider provider,
-        LocalDateTime checkedInAt
+        LocalDateTime checkedInAt,
+        String phone
 ) {
     public IngestCheckIn toDomain() {
+        IngestPassenger pax = passenger.toDomain();
+        if ((pax.phone() == null || pax.phone().isBlank()) && phone != null && !phone.isBlank()) {
+            pax = new IngestPassenger(
+                    pax.externalId(), pax.surname(), pax.givenName(), pax.patronymic(),
+                    pax.birthDate(), pax.gender(), pax.citizenship(), pax.documentType(),
+                    pax.documentNumber(), phone.trim(), pax.email());
+        }
         return new IngestCheckIn(
                 eventId,
                 flightNumber,
                 flightDate,
-                passenger.toDomain(),
+                pax,
                 pnr,
                 seat,
                 compartment,

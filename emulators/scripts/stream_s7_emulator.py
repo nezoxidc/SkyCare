@@ -75,10 +75,13 @@ async def run_stream(
                     r = await client.post(f"{target}/api/v1/integrations/dcs/check-ins", json=item, headers=headers)
                     ms = (time.perf_counter() - t0) * 1000
                     sent += 1
+                    pax = item.get("passenger") or {}
+                    pax_name = item.get("full_name") or f"{pax.get('surname', '')} {pax.get('given_name', '')}".strip() or "?"
+                    pax_phone = item.get("phone") or pax.get("phone") or "—"
                     print(
                         f"[{sent}/{len(check_ins)}] HTTP {r.status_code} ({ms:.1f} ms) | "
                         f"{item['flight_number']} {item['flight_date']} | "
-                        f"{item['passenger']['surname']} ({item['passenger']['citizenship']}) | PNR={item['pnr']}"
+                        f"{pax_name} ({pax_phone}) | PNR={item['pnr']}"
                     )
                 except Exception as exc:
                     print(f"[ERROR] {exc}")

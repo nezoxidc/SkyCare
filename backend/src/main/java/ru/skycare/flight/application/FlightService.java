@@ -74,7 +74,7 @@ public class FlightService {
             throw new AppException(ErrorCode.BAD_REQUEST, "Нужно поле actual_departure");
         }
         Flight flight = get(flightId);
-        flight.applyDelay(actualDeparture, source == null ? DelaySource.MANUAL : source);
+        flight.applyDelay(actualDeparture, source == null ? DelaySource.MANUAL : source, comment);
         flights.save(flight);
         events.publish(new FlightEvents.FlightDelayUpdated(flight.id(), flight.flightNumber(),
                 flight.delayMinutes(), flight.delaySource(), comment, actor));

@@ -2342,9 +2342,10 @@
     (state.dcsRecent || []).slice(0, 6).forEach(ci => {
       if (ci.barcode && !seen.has(ci.barcode)) {
         seen.add(ci.barcode);
+        const paxName = ci.full_name || [ci.surname, ci.given_name].filter(Boolean).join(' ');
         list.push({
-          label: `${ci.surname} ${ci.given_name} (${ci.citizenship})`,
-          sub: `${ci.flight_number} (${ci.flight_date}) · ${ci.origin} → ${ci.destination} · место ${ci.seat}`,
+          label: ci.citizenship ? `${paxName} (${ci.citizenship})` : paxName,
+          sub: `${ci.flight_number} (${ci.flight_date}) · ${ci.origin} → ${ci.destination} · место ${ci.seat}${ci.phone ? ' · ' + ci.phone : ''}`,
           barcode: ci.barcode
         });
       }
@@ -2611,18 +2612,21 @@
             return `
               <p class="muted" style="margin:0; font-size:13px">Выберите посадочный талон для быстрой проверки прав на обслуживание:</p>
               <div class="sample-tickets">
-                ${livePasses.map(r => `
+                ${livePasses.map(r => {
+                  const paxName = r.full_name || [r.surname, r.given_name].filter(Boolean).join(' ');
+                  return `
                   <button type="button" class="mini-ticket" data-sample-bc="${esc(r.barcode)}">
                     <div class="mini-ticket-top">
                       <strong class="mono" style="font-size:13px">${esc(r.flight_number)} · ${esc(r.origin)} → ${esc(r.destination)}</strong>
                       <span class="pill pill-sky" style="font-size:10.5px; padding:3px 8px">${esc(r.flight_date)}</span>
                     </div>
                     <div class="mini-ticket-body">
-                      <strong style="font-size:13.5px">${esc(r.surname)} ${esc(r.given_name)} (${esc(r.citizenship)})</strong>
-                      <span class="muted mono" style="font-size:12px">PNR ${esc(r.pnr)} · место ${esc(r.seat)}</span>
+                      <strong style="font-size:13.5px">${esc(paxName)}${r.citizenship ? ` (${esc(r.citizenship)})` : ''}</strong>
+                      <span class="muted mono" style="font-size:12px">PNR ${esc(r.pnr)} · место ${esc(r.seat)}${r.phone ? ' · ' + esc(r.phone) : ''}</span>
                     </div>
                   </button>
-                `).join('')}
+                `;
+                }).join('')}
               </div>
             `;
           })()}
@@ -2662,7 +2666,7 @@
             <div style="text-align:right"><div class="bp-code">${esc(f.destination)}</div><div class="bp-city">${esc(f.dest_city)}</div></div>
           </div>
           <div class="bp-meta-grid">
-            <div class="bp-meta-item"><span>Плановый вылет</span><strong class="mono">${esc(f.scheduled_time)}</strong></div>
+            <div class="bp-meta-item"><span>Плановый вылет</span><strong class="mono">${f.flight_date ? esc(f.flight_date) + ' · ' : ''}${esc(f.scheduled_time)}</strong></div>
             <div class="bp-meta-item"><span>Фактический вылет</span><strong class="mono">${f.actual_time ? f.actual_time + (f.next_day ? ' (+1д)' : '') : 'По расписанию'}</strong></div>
             <div class="bp-meta-item"><span>Место / Бронь PNR</span><strong class="mono">${esc(c.passenger.seat)} · ${esc(c.passenger.pnr)}</strong></div>
             <div class="bp-meta-item"><span>Расчёт ФАП-82</span><strong>${esc(ent.dayLabel)}</strong></div>
@@ -2842,14 +2846,20 @@
     const delayed = state.flights.filter(f => f.status === 'delayed').length;
     const ops = state.ops;
     const kpiDelayed = state.reportSummary ? state.reportSummary.flights_delayed : delayed;
-    const kpiCases = (ops ? ops.eligibility_checks_total : 0) + (state.reportSummary ? state.reportSummary.cases_total : state.cases.length);
-    const kpiIssued = (ops ? (ops.services_planned + ops.services_provided) : 0) + (state.reportSummary ? state.reportSummary.services_issued : issued);
-    const kpiRedeemed = (ops ? ops.services_provided : 0) + (state.reportSummary ? state.reportSummary.services_redeemed : redeemed);
+    const kpiCases = (ops ? (ops.scanned_passes_total || 0) : 0) + (state.reportSummary ? state.reportSummary.cases_total : state.cases.length);
+    const kpiIssued = (ops ? ((ops.services_planned || 0) + (ops.services_provided || 0)) : 0) + (state.reportSummary ? state.reportSummary.services_issued : issued);
+    const kpiRedeemed = (ops ? (ops.services_provided || 0) : 0) + (state.reportSummary ? state.reportSummary.services_redeemed : redeemed);
 
     const dbHotels = ops?.hotels || [];
-    const dbHotelBookings = ops?.hotel_bookings || [];
-    const booked = dbHotels.length ? dbHotelBookings.filter(b => b.status !== 'cancelled').length : hotelBooked();
-    const hTotal = dbHotels.length ? Math.max(dbHotels.length * 5, booked) : state.hotel.quota_total;
+    const booked = dbHotels.length
+      ? dbHotels.reduce((a, h) => a + (h.occupied_rooms || 0), 0)
+      : hotelBooked();
+    const hTotal = dbHotels.length
+      ? dbHotels.reduce((a, h) => a + (h.total_rooms || 0), 0)
+      : state.hotel.quota_total;
+    const hFree = dbHotels.length
+      ? dbHotels.reduce((a, h) => a + (h.free_rooms ?? Math.max(0, (h.total_rooms || 0) - (h.occupied_rooms || 0))), 0)
+      : Math.max(0, state.hotel.quota_total - booked);
     const hPct = hTotal ? Math.min(100, Math.round(booked / hTotal * 100)) : 0;
 
     const dbTransfers = ops?.transfers || [];
@@ -2857,7 +2867,7 @@
     const tUsed = dbTransfers.length ? dbTransfers.reduce((a, t) => a + (t.assigned_count || 0), 0) : transferRows().length;
     const tPct = tCap ? Math.min(100, Math.round(tUsed / tCap * 100)) : 0;
 
-    const dbCells = ops?.storage_cells || [];
+    const dbCells = ops?.cells || [];
     const lTotal = dbCells.length ? dbCells.length : state.lockers.length;
     const occLk = dbCells.length ? dbCells.filter(c => c.occupied || c.status !== 'available').length : state.lockers.filter(l => !!l.service_id).length;
     const lPct = lTotal ? Math.round(occLk / lTotal * 100) : 0;
@@ -2900,13 +2910,13 @@
         <section class="card">
           <div class="card-head">
             <h2 class="card-title">${ICO.bed}${dbHotels.length ? `Отели (${dbHotels.length})` : `Отель «${esc(state.hotel.name)}»`}</h2>
-            <span class="pill pill-ice">Партнёры</span>
+            <span class="pill pill-ice mono">${booked} / ${hTotal}</span>
           </div>
           <div style="display:flex; justify-content:space-between; font-size:13.5px">
-            <span class="muted">Активных броней</span><strong>${booked}</strong>
+            <span class="muted">Занято номеров</span><strong>${booked} (своб. ${hFree})</strong>
           </div>
           <div class="progress"><div class="progress-bar ${hPct >= 90 ? 'orange' : ''}" style="width:${hPct}%"></div></div>
-          <div class="muted" style="font-size:12.5px">${dbHotels.length ? dbHotels.map(h => esc(h.name)).join(' · ') : `Свободно номеров: ${Math.max(0, state.hotel.quota_total - booked)}`}</div>
+          <div class="muted" style="font-size:12.5px">${dbHotels.length ? dbHotels.map(h => esc(h.name)).join(' · ') : `Свободно номеров: ${hFree}`}</div>
         </section>
 
         <section class="card">
@@ -2980,9 +2990,9 @@
   function renderAirlineCabinet() {
     const isAirline = state.currentStaff?.role === 'airline_staff';
     const f = getFlightId(state.selectedFlightId);
-    const diff = calcDelay(f.scheduled_time, state.delayTimeDraft, state.delayNextDayDraft);
+    const diff = f ? calcDelay(f.scheduled_time, state.delayTimeDraft, state.delayNextDayDraft) : null;
     const valid = diff !== null && diff >= 0;
-    const fCases = state.cases.filter(c => c.flight_number === f.flight_number);
+    const fCases = f ? state.cases.filter(c => c.flight_number === f.flight_number) : [];
     const delayedCount = state.flights.filter(x => x.status === 'delayed').length;
 
     const uploadCard = isAirline ? `
@@ -3077,7 +3087,7 @@
         <!-- LEFT: Departure Board -->
         <section class="card">
           <div class="card-head">
-            <h2 class="card-title">${ICO.plane}Табло вылетов (${state.flights.length})</h2>
+            <h2 class="card-title">${ICO.plane}Табло вылетов · ближайшие 12 ч (${state.flights.length})</h2>
             <input id="f-search" type="text" class="input" value="${esc(state.flightSearch || '')}" placeholder="Поиск рейса или города…" style="max-width:210px; padding:7px 11px; font-size:13px">
           </div>
           <div class="filter-tabs" style="align-self:flex-start">
@@ -3100,7 +3110,7 @@
               return filtered.slice(0, 30).map(fl => {
                 const cnt = fl.cases_count || state.cases.filter(c => c.flight_number === fl.flight_number).length;
                 return `
-                  <button type="button" class="row-card clickable ${fl.id === f.id ? 'selected' : ''}" data-flight="${fl.id}">
+                  <button type="button" class="row-card clickable ${f && fl.id === f.id ? 'selected' : ''}" data-flight="${fl.id}">
                     <div>
                       <div style="display:flex; align-items:center; gap:8px">
                         <strong class="mono" style="font-size:15px">${esc(fl.flight_number)}</strong>
@@ -3121,11 +3131,12 @@
 
         <!-- RIGHT: Delay Editor & Impact Matrix -->
         <div class="stack">
+          ${f ? `
           <section class="card">
             <div class="card-head">
               <div>
                 <h2 class="card-title">${isAirline ? 'Управление рейсом' : 'Сведения о рейсе'} ${esc(f.flight_number)}</h2>
-                <div class="muted" style="font-size:12.5px">${esc(f.origin_city)} → ${esc(f.dest_city)} · план ${f.scheduled_time}</div>
+                <div class="muted" style="font-size:12.5px">${esc(f.origin_city)} → ${esc(f.dest_city)} · ${esc(f.flight_date || '')} · план ${f.scheduled_time}</div>
               </div>
               <span class="pill pill-ice">${isNight(f.scheduled_time) ? 'Ночной порог 6 ч' : 'Дневной порог 8 ч'}</span>
             </div>
@@ -3175,6 +3186,12 @@
               </div>
             `).join('')}
           </section>
+          ` : `
+          <section class="card soft">
+            <h2 class="card-title">Нет ближайших рейсов</h2>
+            <div class="muted" style="font-size:13.5px">В ближайшие 12 часов рейсов пока не загружено. Загрузите расписание выше.</div>
+          </section>
+          `}
         </div>
       </div>
     `;
@@ -3426,6 +3443,7 @@
 
     const refreshImpact = () => {
       const fl = getFlightId(state.selectedFlightId);
+      if (!fl) return;
       const diff = calcDelay(fl.scheduled_time, state.delayTimeDraft, state.delayNextDayDraft);
       const valid = diff !== null && diff >= 0;
       const box = app.querySelector('#delay-impact-box');

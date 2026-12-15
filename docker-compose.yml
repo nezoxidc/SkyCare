@@ -42,9 +42,9 @@ services:
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${DB_NAME:-skycare}
       SPRING_DATASOURCE_USERNAME: ${DB_USER:-skycare_user}
       SPRING_DATASOURCE_PASSWORD: ${DB_PASSWORD:-skycare_local_pass}
-      SKYCARE_DB_AUTO_EXTEND_SCHEMA: ${SKYCARE_DB_AUTO_EXTEND_SCHEMA:-true}
       SKYCARE_DCS_API_KEY: ${SKYCARE_DCS_API_KEY:-skycare-dcs-demo-key}
       SKYCARE_NOTIFICATIONS_URL: http://emulators:8081
+      SKYCARE_PARTNERS_URL: ${SKYCARE_PARTNERS_URL:-http://emulators:8081}
       SWAGGER_ENABLED: ${SWAGGER_ENABLED:-true}
       SWAGGER_USER: ${SWAGGER_USER:-swagger}
       SWAGGER_PASSWORD: ${SWAGGER_PASSWORD:-skycare-docs-dev}
@@ -67,7 +67,6 @@ services:
     environment:
       SKYCARE_BACKEND_URL: http://backend:8080
       SKYCARE_DCS_API_KEY: ${SKYCARE_DCS_API_KEY:-skycare-dcs-demo-key}
-      FRONTEND_PORT: ${FRONTEND_PORT:-8082}
       SWAGGER_ENABLED: ${SWAGGER_ENABLED:-true}
       SWAGGER_USER: ${SWAGGER_USER:-swagger}
       SWAGGER_PASSWORD: ${SWAGGER_PASSWORD:-skycare-docs-dev}

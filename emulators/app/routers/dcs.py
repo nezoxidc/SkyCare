@@ -24,14 +24,14 @@ BASE_DIR = Path(__file__).resolve().parent.parent.parent
 GEN_DIR = BASE_DIR / "generated"
 DEFAULT_BACKEND_URL = os.getenv("SKYCARE_BACKEND_URL", "http://127.0.0.1:8080").rstrip("/")
 DEFAULT_API_KEY = os.getenv("SKYCARE_DCS_API_KEY", "skycare-dcs-demo-key")
-FRONTEND_PORT = os.getenv("FRONTEND_PORT", "8082").strip()
 
 
 class GenerateDatasetRequest(BaseModel):
     passengers: int = Field(default=100_000, ge=100, le=200_000)
     days: int = Field(default=90, ge=2, le=180)
     flights_per_day: int = Field(default=100, ge=1, le=300)
-    checkins_days: int = Field(default=2, ge=1, le=5)
+    checkins_window_hours: int = Field(default=12, ge=1, le=24)
+    checkins_days: int = Field(default=1, ge=1, le=5)
     pax_per_flight: int = Field(default=200, ge=1, le=300)
     seed: int | None = None
 
@@ -117,7 +117,6 @@ class DcsStreamState:
             "last_sent_at": self.last_sent_at,
             "last_response": self.last_response,
             "dataset": self.metadata(),
-            "frontend_port": FRONTEND_PORT,
         }
 
 
@@ -195,7 +194,7 @@ async def backend_snapshot(
         return {"connected": False, "target_url": base, "error": str(exc), "stats": None, "recent": []}
 
 
-@router.post("/dataset/generate", summary="Сгенерировать реалистичный датасет S7 (100к пассажиров, 9к рейсов, 40к регистраций)")
+@router.post("/dataset/generate", summary="Сгенерировать реалистичный датасет S7 (100к пассажиров, 9к рейсов, ~38к регистраций)")
 async def generate_dataset(req: GenerateDatasetRequest) -> dict[str, Any]:
     from scripts.generate_s7_dataset import generate_all
 
@@ -209,6 +208,7 @@ async def generate_dataset(req: GenerateDatasetRequest) -> dict[str, Any]:
         req.checkins_days,
         req.pax_per_flight,
         actual_seed,
+        req.checkins_window_hours,
     )
     dcs_state.invalidate_cache()
     return {"status": "generated", "seed": actual_seed, "dataset": meta}

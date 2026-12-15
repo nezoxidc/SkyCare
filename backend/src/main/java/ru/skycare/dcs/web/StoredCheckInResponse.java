@@ -16,6 +16,7 @@ public record StoredCheckInResponse(
         String destination,
         String surname,
         String givenName,
+        String fullName,
         String citizenship,
         String documentType,
         String documentNumber,
@@ -29,10 +30,13 @@ public record StoredCheckInResponse(
         LocalDateTime receivedAt
 ) {
     public static StoredCheckInResponse from(StoredCheckIn c) {
+        String fullName = (c.givenName() == null || c.givenName().isBlank())
+                ? c.surname()
+                : (c.surname() + " " + c.givenName()).trim();
         return new StoredCheckInResponse(
                 c.id(), c.eventId(), c.flightId(), c.passengerId(),
                 c.flightNumber(), c.flightDate(), c.origin(), c.destination(),
-                c.surname(), c.givenName(), c.citizenship(), c.documentType(), c.documentNumber(),
+                c.surname(), c.givenName(), fullName, c.citizenship(), c.documentType(), c.documentNumber(),
                 c.phone(), c.pnr(), c.seat(), c.compartment(), c.barcode(), c.provider(),
                 c.checkedInAt(), c.receivedAt());
     }

@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 class RequestLogEntry(BaseModel):
     id: int
     timestamp: dt.datetime
-    system: str  # "dcs" | "notifications"
+    system: str  # "dcs" | "hotels" | "transfers" | "baggage" | "notifications"
     method: str
     path: str
     status_code: int

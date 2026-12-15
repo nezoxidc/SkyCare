@@ -16,33 +16,30 @@ import ru.skycare.caseflow.domain.ServiceOrderEvents.ServiceCancelled;
 import ru.skycare.caseflow.domain.ServiceOrderEvents.ServiceCompleted;
 import ru.skycare.caseflow.domain.ServiceOrderEvents.ServiceIssued;
 import ru.skycare.caseflow.domain.ServiceOrderEvents.ServiceRedeemed;
-import ru.skycare.entitlement.application.EntitlementService;
-import ru.skycare.entitlement.domain.EntitlementAssessment;
 import ru.skycare.entitlement.domain.ServiceType;
-import ru.skycare.flight.domain.Flight;
-import ru.skycare.flight.domain.FlightRepository;
 
 /**
- * Синхронизирует проверки прав (dictionaries.eligibility_checks) и выданные услуги
- * (dictionaries.provided_services, hotel_bookings, transfer_passengers) в PostgreSQL.
- * Активируется только при наличии JdbcTemplate; ошибки синхронизации не прерывают основной поток.
+ * Синхронизирует события сканирования и выдачи/изменения услуг с новой 10-табличной схемой PostgreSQL:
+ * - CaseCreated -> data.passes.scanned_at = CURRENT_TIMESTAMP
+ * - ServiceIssued (HOTEL) -> data.passes (hotel_id, hotel_check_in, hotel_check_out, hotel_status='booked') из data.v_hotel_occupancy
+ * - ServiceIssued (TRANSFER) -> data.passes (transfer_id, transfer_status='assigned') из data.v_transfer_occupancy
+ * - ServiceIssued (BAGGAGE) -> data.baggage с доступной ячейкой из dictionaries.cells (триггер trg_baggage_sync_cell обновит ячейку)
+ * - ServiceRedeemed / ServiceCompleted / ServiceCancelled -> обновляет статусы в data.passes / data.baggage.
  */
 public class JdbcCaseAuditListener {
     private static final Logger log = LoggerFactory.getLogger(JdbcCaseAuditListener.class);
     public static final int ORDER = 15;
 
-    private record EligibilityRef(long checkId, long boardingPassId, long passengerId, LocalDate flightDate) {}
+    private record PassRef(long passId, long flightId, LocalDate flightDate, String airportIata) {}
+
+    private record ServiceRef(long passId, ServiceType type, Long baggageId) {}
 
     private final JdbcTemplate jdbc;
-    private final FlightRepository flights;
-    private final EntitlementService entitlements;
-    private final Map<String, EligibilityRef> caseChecks = new ConcurrentHashMap<>();
-    private final Map<String, Long> providedServices = new ConcurrentHashMap<>();
+    private final Map<String, PassRef> casePasses = new ConcurrentHashMap<>();
+    private final Map<String, ServiceRef> serviceRefs = new ConcurrentHashMap<>();
 
-    public JdbcCaseAuditListener(JdbcTemplate jdbc, FlightRepository flights, EntitlementService entitlements) {
+    public JdbcCaseAuditListener(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
-        this.flights = flights;
-        this.entitlements = entitlements;
     }
 
     @EventListener
@@ -53,47 +50,54 @@ public class JdbcCaseAuditListener {
             Long dbFlightId = parseDbId(e.flightId());
             if (dbFlightId == null) return;
 
-            List<long[]> bpRows = jdbc.query(
+            List<PassRef> rows = jdbc.query(
                     """
-                    SELECT bp.id, bp.passenger_id
-                    FROM dictionaries.boarding_passes bp
-                    WHERE bp.flight_id = ? AND UPPER(COALESCE(bp.pnr, '')) = ?
-                    ORDER BY bp.id DESC
+                    SELECT p.id, p.flight_id,
+                           (f.scheduled_departure AT TIME ZONE 'UTC')::date AS flight_date,
+                           TRIM(dep.iata_code) AS airport_iata
+                    FROM data.passes p
+                    JOIN data.flights f ON f.id = p.flight_id
+                    JOIN dictionaries.airports dep ON dep.id = f.departure_airport_id
+                    WHERE p.flight_id = ?
+                      AND UPPER(p.pnr) = ?
+                      AND UPPER(SPLIT_PART(p.full_name, ' ', 1)) = ?
+                    ORDER BY p.id DESC
                     LIMIT 1
                     """,
-                    (rs, n) -> new long[]{rs.getLong("id"), rs.getLong("passenger_id")},
-                    dbFlightId, norm(e.pnr()));
-            if (bpRows.isEmpty()) return;
+                    (rs, n) -> new PassRef(
+                            rs.getLong("id"),
+                            rs.getLong("flight_id"),
+                            rs.getDate("flight_date").toLocalDate(),
+                            rs.getString("airport_iata")),
+                    dbFlightId, norm(e.pnr()), norm(e.surname()));
 
-            long bpId = bpRows.get(0)[0];
-            long passengerId = bpRows.get(0)[1];
-            Flight flight = flights.findById(e.flightId()).orElse(null);
-            int delayMinutes = flight == null ? 0 : flight.delayMinutes();
-            LocalDate flightDate = flight == null ? LocalDate.now() : flight.flightDate();
-            EntitlementAssessment assess = flight == null
-                    ? null
-                    : entitlements.assess(flight.scheduledDeparture(), delayMinutes);
-
-            boolean eligHotel = assess != null && assess.of(ServiceType.HOTEL).entitled();
-            boolean eligTransfer = assess != null && assess.of(ServiceType.TRANSFER).entitled();
-            boolean eligBaggage = assess != null && assess.of(ServiceType.BAGGAGE).entitled();
-            String rulesVersion = assess == null ? "fap82-p99-v1" : assess.rulesVersion();
-
-            Long checkId = jdbc.queryForObject(
-                    """
-                    INSERT INTO dictionaries.eligibility_checks
-                      (boarding_pass_id, flight_id, delay_minutes, rules_version,
-                       eligible_hotel, eligible_transfer, eligible_baggage)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
-                    RETURNING id
-                    """,
-                    Long.class,
-                    bpId, dbFlightId, delayMinutes, rulesVersion, eligHotel, eligTransfer, eligBaggage);
-            if (checkId != null) {
-                caseChecks.put(e.caseId(), new EligibilityRef(checkId, bpId, passengerId, flightDate));
+            if (rows.isEmpty()) {
+                rows = jdbc.query(
+                        """
+                        SELECT p.id, p.flight_id,
+                               (f.scheduled_departure AT TIME ZONE 'UTC')::date AS flight_date,
+                               TRIM(dep.iata_code) AS airport_iata
+                        FROM data.passes p
+                        JOIN data.flights f ON f.id = p.flight_id
+                        JOIN dictionaries.airports dep ON dep.id = f.departure_airport_id
+                        WHERE p.flight_id = ? AND UPPER(p.pnr) = ?
+                        ORDER BY p.id DESC
+                        LIMIT 1
+                        """,
+                        (rs, n) -> new PassRef(
+                                rs.getLong("id"),
+                                rs.getLong("flight_id"),
+                                rs.getDate("flight_date").toLocalDate(),
+                                rs.getString("airport_iata")),
+                        dbFlightId, norm(e.pnr()));
             }
+            if (rows.isEmpty()) return;
+
+            PassRef ref = rows.get(0);
+            jdbc.update("UPDATE data.passes SET scanned_at = CURRENT_TIMESTAMP WHERE id = ?", ref.passId());
+            casePasses.put(e.caseId(), ref);
         } catch (Exception ex) {
-            log.warn("Could not persist eligibility check for case {}: {}", e.caseId(), ex.getMessage());
+            log.warn("Could not persist pass scan for case {}: {}", e.caseId(), ex.getMessage());
         }
     }
 
@@ -102,89 +106,229 @@ public class JdbcCaseAuditListener {
     public void on(ServiceIssued e) {
         if (jdbc == null) return;
         try {
-            EligibilityRef ref = caseChecks.get(e.ctx().caseId());
+            PassRef ref = casePasses.get(e.ctx().caseId());
             if (ref == null) return;
 
-            Long srvId = jdbc.queryForObject(
-                    """
-                    INSERT INTO dictionaries.provided_services
-                      (eligibility_check_id, service_type, status, voucher_code, provided_at)
-                    VALUES (?, ?, 'planned', ?, CURRENT_TIMESTAMP)
-                    RETURNING id
-                    """,
-                    Long.class,
-                    ref.checkId(), e.ctx().serviceType().value(), e.reference());
-            if (srvId == null) return;
-            providedServices.put(e.ctx().serviceId(), srvId);
-
-            if (e.ctx().serviceType() == ServiceType.HOTEL) {
-                List<Long> hotelIds = jdbc.query("SELECT id FROM data.hotels ORDER BY id LIMIT 1",
-                        (rs, n) -> rs.getLong("id"));
+            ServiceType type = e.ctx().serviceType();
+            if (type == ServiceType.HOTEL) {
+                List<Long> hotelIds = List.of();
+                String hotelName = e.providerName() == null ? "" : e.providerName().trim();
+                if (!hotelName.isEmpty()) {
+                    hotelIds = jdbc.query(
+                            """
+                            SELECT id FROM dictionaries.hotels
+                            WHERE LOWER(name) = LOWER(?)
+                            ORDER BY id
+                            LIMIT 1
+                            """,
+                            (rs, n) -> rs.getLong("id"),
+                            hotelName);
+                }
+                if (hotelIds.isEmpty()) {
+                    hotelIds = jdbc.query(
+                            """
+                            SELECT id FROM data.v_hotel_occupancy
+                            WHERE free_rooms > 0
+                            ORDER BY CASE WHEN airport_iata = ? THEN 0 ELSE 1 END, free_rooms DESC, id
+                            LIMIT 1
+                            """,
+                            (rs, n) -> rs.getLong("id"),
+                            ref.airportIata());
+                }
                 if (!hotelIds.isEmpty()) {
                     jdbc.update(
                             """
-                            INSERT INTO dictionaries.hotel_bookings
-                              (hotel_id, passenger_id, provided_service_id, check_in_date, check_out_date, status)
-                            VALUES (?, ?, ?, ?, ?, 'booked')
+                            UPDATE data.passes
+                               SET hotel_id = ?,
+                                   hotel_check_in = ?,
+                                   hotel_check_out = ?,
+                                   hotel_status = 'booked'
+                             WHERE id = ?
                             """,
-                            hotelIds.get(0), ref.passengerId(), srvId,
-                            Date.valueOf(ref.flightDate()), Date.valueOf(ref.flightDate().plusDays(1)));
+                            hotelIds.get(0),
+                            Date.valueOf(ref.flightDate()),
+                            Date.valueOf(ref.flightDate().plusDays(1)),
+                            ref.passId());
+                    serviceRefs.put(e.ctx().serviceId(), new ServiceRef(ref.passId(), ServiceType.HOTEL, null));
                 }
-            } else if (e.ctx().serviceType() == ServiceType.TRANSFER) {
-                List<Long> transferIds = jdbc.query("SELECT id FROM data.transfers ORDER BY id LIMIT 1",
-                        (rs, n) -> rs.getLong("id"));
+            } else if (type == ServiceType.TRANSFER) {
+                List<Long> transferIds = List.of();
+                String vehicleHint = extractHint(e.providerName(), "Шаттл ");
+                if (!vehicleHint.isEmpty()) {
+                    transferIds = jdbc.query(
+                            """
+                            SELECT id FROM data.transfers
+                            WHERE vehicle_number IS NOT NULL
+                              AND (UPPER(vehicle_number) = UPPER(?) OR UPPER(?) LIKE '%' || UPPER(vehicle_number) || '%')
+                            ORDER BY CASE WHEN direction = 'to_hotel' THEN 0 ELSE 1 END,
+                                     CASE WHEN status IN ('scheduled', 'boarding') THEN 0 ELSE 1 END,
+                                     id
+                            LIMIT 1
+                            """,
+                            (rs, n) -> rs.getLong("id"),
+                            vehicleHint, vehicleHint);
+                }
+                if (transferIds.isEmpty()) {
+                    transferIds = jdbc.query(
+                            """
+                            SELECT id FROM data.v_transfer_occupancy
+                            WHERE free_seats > 0 AND status IN ('scheduled', 'boarding')
+                            ORDER BY CASE WHEN airport_iata = ? THEN 0 ELSE 1 END,
+                                     CASE WHEN direction = 'to_hotel' THEN 0 ELSE 1 END,
+                                     departure_time ASC, id
+                            LIMIT 1
+                            """,
+                            (rs, n) -> rs.getLong("id"),
+                            ref.airportIata());
+                }
                 if (!transferIds.isEmpty()) {
                     jdbc.update(
                             """
-                            INSERT INTO dictionaries.transfer_passengers
-                              (transfer_id, passenger_id, provided_service_id, status)
-                            VALUES (?, ?, ?, 'assigned')
+                            UPDATE data.passes
+                               SET transfer_id = ?,
+                                   transfer_status = 'assigned'
+                             WHERE id = ?
                             """,
-                            transferIds.get(0), ref.passengerId(), srvId);
+                            transferIds.get(0),
+                            ref.passId());
+                    serviceRefs.put(e.ctx().serviceId(), new ServiceRef(ref.passId(), ServiceType.TRANSFER, null));
+                }
+            } else if (type == ServiceType.BAGGAGE) {
+                List<Long> cellIds = List.of();
+                String cellHint = extractHint(e.providerName(), "Ячейка ");
+                if (!cellHint.isEmpty()) {
+                    cellIds = jdbc.query(
+                            """
+                            SELECT c.id FROM dictionaries.cells c
+                            WHERE UPPER(c.cell_number) = UPPER(?)
+                              AND NOT EXISTS (
+                                  SELECT 1 FROM data.baggage b
+                                  WHERE b.cell_id = c.id AND b.storage_status = 'stored'
+                              )
+                            ORDER BY c.id
+                            LIMIT 1
+                            """,
+                            (rs, n) -> rs.getLong("id"),
+                            cellHint);
+                }
+                if (cellIds.isEmpty()) {
+                    cellIds = jdbc.query(
+                            """
+                            SELECT c.id FROM dictionaries.cells c
+                            WHERE c.status = 'available'
+                              AND NOT EXISTS (
+                                  SELECT 1 FROM data.baggage b
+                                  WHERE b.cell_id = c.id AND b.storage_status = 'stored'
+                              )
+                            ORDER BY CASE WHEN c.airport_iata = ? THEN 0 ELSE 1 END, c.id
+                            LIMIT 1
+                            """,
+                            (rs, n) -> rs.getLong("id"),
+                            ref.airportIata());
+                }
+                if (!cellIds.isEmpty()) {
+                    String rawTag = "BG-" + ref.passId() + "-" + e.reference();
+                    String tag = rawTag.length() <= 64 ? rawTag : rawTag.substring(0, 64);
+                    Long baggageId = jdbc.queryForObject(
+                            """
+                            INSERT INTO data.baggage
+                              (pass_id, tag_number, weight_kg, baggage_type, status, cell_id, checked_in_at, storage_status)
+                            VALUES (?, ?, 18.00, 'checked', 'registered', ?, CURRENT_TIMESTAMP, 'stored')
+                            ON CONFLICT (tag_number) DO UPDATE SET
+                              cell_id = EXCLUDED.cell_id,
+                              checked_in_at = CURRENT_TIMESTAMP,
+                              checked_out_at = NULL,
+                              storage_status = 'stored'
+                            RETURNING id
+                            """,
+                            Long.class,
+                            ref.passId(), tag, cellIds.get(0));
+                    serviceRefs.put(e.ctx().serviceId(), new ServiceRef(ref.passId(), ServiceType.BAGGAGE, baggageId));
                 }
             }
         } catch (Exception ex) {
-            log.warn("Could not persist provided service {}: {}", e.ctx().serviceId(), ex.getMessage());
+            log.warn("Could not persist issued service {}: {}", e.ctx().serviceId(), ex.getMessage());
         }
     }
 
     @EventListener
     @Order(ORDER)
     public void on(ServiceRedeemed e) {
-        updateStatus(e.ctx().serviceId(), "provided");
+        if (jdbc == null) return;
+        ServiceRef ref = serviceRefs.get(e.ctx().serviceId());
+        if (ref == null) return;
+        try {
+            switch (ref.type()) {
+                case HOTEL -> jdbc.update(
+                        "UPDATE data.passes SET hotel_status = 'checked_in' WHERE id = ? AND hotel_id IS NOT NULL",
+                        ref.passId());
+                case TRANSFER -> jdbc.update(
+                        "UPDATE data.passes SET transfer_status = 'boarded' WHERE id = ? AND transfer_id IS NOT NULL",
+                        ref.passId());
+                case BAGGAGE -> {
+                    if (ref.baggageId() != null) {
+                        jdbc.update(
+                                "UPDATE data.baggage SET status = 'offloaded', checked_in_at = COALESCE(checked_in_at, CURRENT_TIMESTAMP), storage_status = 'stored' WHERE id = ?",
+                                ref.baggageId());
+                    }
+                }
+            }
+        } catch (Exception ex) {
+            log.warn("Could not update redeemed service {}: {}", e.ctx().serviceId(), ex.getMessage());
+        }
     }
 
     @EventListener
     @Order(ORDER)
     public void on(ServiceCompleted e) {
-        updateStatus(e.ctx().serviceId(), "provided");
+        if (jdbc == null) return;
+        ServiceRef ref = serviceRefs.get(e.ctx().serviceId());
+        if (ref == null) return;
+        try {
+            switch (ref.type()) {
+                case HOTEL -> jdbc.update(
+                        "UPDATE data.passes SET hotel_status = 'checked_out' WHERE id = ? AND hotel_id IS NOT NULL",
+                        ref.passId());
+                case TRANSFER -> jdbc.update(
+                        "UPDATE data.passes SET transfer_status = 'completed' WHERE id = ? AND transfer_id IS NOT NULL",
+                        ref.passId());
+                case BAGGAGE -> {
+                    if (ref.baggageId() != null) {
+                        jdbc.update(
+                                "UPDATE data.baggage SET status = 'claimed', checked_out_at = CURRENT_TIMESTAMP, storage_status = 'returned' WHERE id = ?",
+                                ref.baggageId());
+                    }
+                }
+            }
+        } catch (Exception ex) {
+            log.warn("Could not update completed service {}: {}", e.ctx().serviceId(), ex.getMessage());
+        }
     }
 
     @EventListener
     @Order(ORDER)
     public void on(ServiceCancelled e) {
         if (jdbc == null) return;
-        Long srvId = providedServices.get(e.ctx().serviceId());
-        if (srvId == null) return;
+        ServiceRef ref = serviceRefs.get(e.ctx().serviceId());
+        if (ref == null) return;
         try {
-            jdbc.update("UPDATE dictionaries.provided_services SET status = 'cancelled' WHERE id = ?", srvId);
-            jdbc.update("UPDATE dictionaries.hotel_bookings SET status = 'cancelled' WHERE provided_service_id = ?", srvId);
-            jdbc.update("UPDATE dictionaries.transfer_passengers SET status = 'cancelled' WHERE provided_service_id = ?", srvId);
+            switch (ref.type()) {
+                case HOTEL -> jdbc.update(
+                        "UPDATE data.passes SET hotel_status = 'cancelled' WHERE id = ? AND hotel_id IS NOT NULL",
+                        ref.passId());
+                case TRANSFER -> jdbc.update(
+                        "UPDATE data.passes SET transfer_status = 'cancelled' WHERE id = ? AND transfer_id IS NOT NULL",
+                        ref.passId());
+                case BAGGAGE -> {
+                    if (ref.baggageId() != null) {
+                        jdbc.update(
+                                "UPDATE data.baggage SET checked_out_at = CURRENT_TIMESTAMP, storage_status = 'returned' WHERE id = ?",
+                                ref.baggageId());
+                    }
+                }
+            }
         } catch (Exception ex) {
-            log.warn("Could not cancel provided service {}: {}", e.ctx().serviceId(), ex.getMessage());
-        }
-    }
-
-    private void updateStatus(String serviceId, String status) {
-        if (jdbc == null) return;
-        Long srvId = providedServices.get(serviceId);
-        if (srvId == null) return;
-        try {
-            jdbc.update(
-                    "UPDATE dictionaries.provided_services SET status = ?, provided_at = CURRENT_TIMESTAMP WHERE id = ?",
-                    status, srvId);
-        } catch (Exception ex) {
-            log.warn("Could not update provided service {}: {}", serviceId, ex.getMessage());
+            log.warn("Could not cancel service {}: {}", e.ctx().serviceId(), ex.getMessage());
         }
     }
 
@@ -197,6 +341,15 @@ public class JdbcCaseAuditListener {
         } catch (NumberFormatException e) {
             return null;
         }
+    }
+
+    private static String extractHint(String providerName, String prefix) {
+        if (providerName == null || providerName.isBlank()) return "";
+        String trimmed = providerName.trim();
+        if (prefix != null && trimmed.toLowerCase(Locale.ROOT).startsWith(prefix.toLowerCase(Locale.ROOT))) {
+            return trimmed.substring(prefix.length()).trim();
+        }
+        return trimmed;
     }
 
     private static String norm(String s) {

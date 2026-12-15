@@ -17,7 +17,7 @@ public class HealthController {
         this.dbProbe = dbProbe;
     }
 
-    @GetMapping("/health")
+    @GetMapping({"/health", "/api/v1/health"})
     @Operation(summary = "Состояние сервиса", description = "Открытый метод.")
     public HealthResponse health() {
         DatabaseHealthProbe.Result db = dbProbe.check();
@@ -25,7 +25,7 @@ public class HealthController {
     }
 
     @GetMapping("/health/db")
-    @Operation(summary = "Состояние PostgreSQL", description = "Выполняет SELECT 1 против подключённой БД.")
+    @Operation(summary = "Состояние PostgreSQL", description = "Проверяет подключение и наличие всех 10 таблиц схем dictionaries и data.")
     public ResponseEntity<HealthResponse> healthDb() {
         DatabaseHealthProbe.Result db = dbProbe.check();
         HealthResponse body = new HealthResponse(db.up() ? "ok" : "error", VERSION, db.mode());

@@ -1,6 +1,7 @@
 (() => {
   let state = null;
   let activeTab = 'dcs';
+  let activeLogFilter = '';
   let openLogIds = new Set();
 
   const $ = (id) => document.getElementById(id);
@@ -39,15 +40,20 @@
 
   function formatTime(iso) {
     if (!iso) return '—';
-    return iso.replace('T', ' ').slice(0, 16);
+    const str = String(iso);
+    if (str.includes('T')) return str.replace('T', ' ').slice(0, 16);
+    return str;
   }
 
   function systemBadge(sys) {
     const map = {
       dcs: ['badge-info', 'DCS'],
+      hotels: ['badge-ok', 'Отели'],
+      transfers: ['badge-warn', 'Трансферы'],
+      baggage: ['badge-info', 'Багаж'],
       notifications: ['badge-ok', 'SMS/Push'],
     };
-    const [cls, label] = map[sys] || ['badge-muted', sys];
+    const [cls, label] = map[sys] || ['badge-muted', esc(sys)];
     return `<span class="badge ${cls}">${label}</span>`;
   }
 
@@ -63,6 +69,9 @@
       activeTab = btn.dataset.tab;
       document.querySelectorAll('.nav-btn').forEach((b) => b.classList.toggle('active', b === btn));
       document.querySelectorAll('.tab-panel').forEach((p) => p.classList.toggle('active', p.id === `tab-${activeTab}`));
+      if (typeof window.skycareOnTabChange === 'function') {
+        window.skycareOnTabChange(activeTab);
+      }
     });
   });
 
@@ -81,7 +90,7 @@
       }
       tbody.innerHTML = data.items.map((n) => `
         <tr>
-          <td><strong class="mono">${esc(n.id)}</strong> <span class="badge badge-info">${esc(n.channel.toUpperCase())}</span></td>
+          <td><strong class="mono">${esc(n.id)}</strong> <span class="badge badge-info">${esc(String(n.channel || '').toUpperCase())}</span></td>
           <td class="mono">${esc(n.recipient)}</td>
           <td>${esc(n.message)}</td>
           <td class="mono" style="color:var(--muted)">${esc(formatTime(n.sent_at))}</td>
@@ -92,11 +101,10 @@
   }
 
   function renderLogs() {
-    const filter = $('log-filter')?.value || '';
     const allLogs = state?.logs || [];
     if ($('count-logs')) $('count-logs').textContent = allLogs.length;
 
-    const logs = filter ? allLogs.filter((l) => l.system === filter) : allLogs;
+    const logs = activeLogFilter ? allLogs.filter((l) => l.system === activeLogFilter) : allLogs;
     const container = $('logs-list');
     if (!container) return;
     if (!logs.length) {
@@ -111,10 +119,12 @@
           ? `<pre class="code-box">${esc(JSON.stringify(l.request_body, null, 2))}</pre>`
           : '<pre class="code-box" style="color:#8B97A8">// без тела запроса</pre>';
         const respJson = `<pre class="code-box">${esc(JSON.stringify(l.response_body, null, 2))}</pre>`;
+        const ts = String(l.timestamp || '');
+        const timePart = ts.length >= 19 ? ts.slice(11, 19) : ts;
         return `
           <details class="log-item" data-log-id="${l.id}" ${isOpen}>
             <summary class="log-summary">
-              <span class="mono" style="color:var(--muted)">#${l.id} · ${esc(l.timestamp.slice(11, 19))}</span>
+              <span class="mono" style="color:var(--muted)">#${l.id} · ${esc(timePart)}</span>
               ${systemBadge(l.system)}
               <span class="log-method">${esc(l.method)}</span>
               <span class="mono">${esc(l.path)}</span>
@@ -147,10 +157,13 @@
   async function refresh() {
     try {
       state = await api('/api/admin/state');
-      renderNotifications();
       renderLogs();
     } catch {
       // silent during background poll
+    }
+    renderNotifications();
+    if (typeof window.skycareRefreshPartners === 'function') {
+      window.skycareRefreshPartners();
     }
   }
 
@@ -174,22 +187,40 @@
   });
 
   $('toggle-notif-unavail')?.addEventListener('change', async (e) => {
-    await api('/api/notifications/settings', {
-      method: 'PUT',
-      body: JSON.stringify({ simulate_unavailable: e.target.checked }),
-    });
-    await refresh();
+    try {
+      await api('/api/notifications/settings', {
+        method: 'PUT',
+        body: JSON.stringify({ simulate_unavailable: e.target.checked }),
+      });
+      showToast(e.target.checked ? 'Шлюз уведомлений переведён в режим 503' : 'Шлюз уведомлений активен');
+      await refresh();
+    } catch (err) {
+      showToast(err.message, true);
+    }
   });
 
-  $('log-filter')?.addEventListener('change', renderLogs);
+  document.querySelectorAll('#log-filter-chips .filter-chip').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      activeLogFilter = chip.dataset.logSys || '';
+      document.querySelectorAll('#log-filter-chips .filter-chip').forEach((c) => {
+        c.classList.toggle('active', c === chip);
+      });
+      renderLogs();
+    });
+  });
 
   $('btn-clear-logs')?.addEventListener('click', async () => {
-    await api('/api/logs', { method: 'DELETE' });
-    openLogIds.clear();
-    showToast('Журнал очищен');
-    await refresh();
+    try {
+      await api('/api/logs', { method: 'DELETE' });
+      openLogIds.clear();
+      showToast('Журнал очищен');
+      await refresh();
+    } catch (err) {
+      showToast(err.message, true);
+    }
   });
 
+  window.skycareApp = { $, esc, api, showToast, formatTime, refresh };
   window.skycareRefresh = refresh;
 
   refresh();
