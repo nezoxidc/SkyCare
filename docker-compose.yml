@@ -1,6 +1,28 @@
 name: skycare
 
 services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: skycare-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME:-skycare}
+      POSTGRES_USER: ${DB_USER:-skycare_user}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-skycare_local_pass}
+    ports:
+      - "${DB_EXTERNAL_PORT:-5433}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    networks:
+      - db_net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+      start_period: 5s
+
   backend:
     build:
       context: ./backend
@@ -10,16 +32,28 @@ services:
     env_file:
       - path: .env
         required: false
+    depends_on:
+      postgres:
+        condition: service_healthy
     environment:
       SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-demo}
-      SPRING_DATASOURCE_URL: jdbc:postgresql://${DB_HOST:-localhost}:${DB_PORT:-5432}/${DB_NAME:-skycare}
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${DB_NAME:-skycare}
       SPRING_DATASOURCE_USERNAME: ${DB_USER:-skycare_user}
-      SPRING_DATASOURCE_PASSWORD: ${DB_PASSWORD:-CHANGE_ME}
-      SPRING_FLYWAY_ENABLED: "false"
-      SKYCARE_DB_AUTO_EXTEND_SCHEMA: ${SKYCARE_DB_AUTO_EXTEND_SCHEMA:-true}
+      SPRING_DATASOURCE_PASSWORD: ${DB_PASSWORD:-skycare_local_pass}
       SKYCARE_DCS_API_KEY: ${SKYCARE_DCS_API_KEY:-skycare-dcs-demo-key}
+      SKYCARE_NOTIFICATIONS_URL: http://emulators:8081
+      SKYCARE_PARTNERS_URL: ${SKYCARE_PARTNERS_URL:-http://emulators:8081}
+      SWAGGER_ENABLED: ${SWAGGER_ENABLED:-true}
+      SWAGGER_USER: ${SWAGGER_USER:-swagger}
+      SWAGGER_PASSWORD: ${SWAGGER_PASSWORD:-skycare-docs-dev}
+      JAVA_TOOL_OPTIONS: "-Xms128m -Xmx512m"
     ports:
       - "8080:8080"
+    networks:
+      - app_net
+      - db_net
 
   emulators:
     build:
@@ -33,11 +67,15 @@ services:
     environment:
       SKYCARE_BACKEND_URL: http://backend:8080
       SKYCARE_DCS_API_KEY: ${SKYCARE_DCS_API_KEY:-skycare-dcs-demo-key}
-      FRONTEND_PORT: ${FRONTEND_PORT:-8082}
+      SWAGGER_ENABLED: ${SWAGGER_ENABLED:-true}
+      SWAGGER_USER: ${SWAGGER_USER:-swagger}
+      SWAGGER_PASSWORD: ${SWAGGER_PASSWORD:-skycare-docs-dev}
     ports:
       - "8081:8081"
     volumes:
       - skycare_dcs_data:/app/generated
+    networks:
+      - app_net
 
   frontend:
     build:
@@ -46,10 +84,17 @@ services:
     container_name: skycare-frontend
     restart: unless-stopped
     depends_on:
-      - backend
-      - emulators
+      backend:
+        condition: service_healthy
     ports:
       - "${FRONTEND_PORT:-8082}:80"
+    networks:
+      - app_net
+
+networks:
+  app_net:
+  db_net:
 
 volumes:
+  pgdata:
   skycare_dcs_data:

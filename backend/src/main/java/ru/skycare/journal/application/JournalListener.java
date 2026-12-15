@@ -11,12 +11,10 @@ import ru.skycare.caseflow.domain.ServiceOrderEvents.ServiceIssued;
 import ru.skycare.caseflow.domain.ServiceOrderEvents.ServiceManualRequired;
 import ru.skycare.caseflow.domain.ServiceOrderEvents.ServiceRedeemed;
 import ru.skycare.caseflow.domain.ServiceOrderEvents.VerifyPerformed;
-import ru.skycare.entitlement.domain.ServiceType;
 import ru.skycare.flight.domain.FlightEvents.FlightDelayUpdated;
 import ru.skycare.flight.domain.FlightEvents.FlightUploaded;
 import ru.skycare.flight.domain.FlightEvents.FlightsImported;
 import ru.skycare.journal.domain.JournalEvent;
-import ru.skycare.partner.hotel.domain.HotelEvents.QuotaUpdated;
 
 /**
  * Превращает доменные события в записи журнала. Бизнес-код журнал не вызывает —
@@ -97,13 +95,6 @@ public class JournalListener {
     public void on(FlightsImported e) {
         journal.record(new JournalDraft(JournalEvent.FLIGHT_UPLOADED, null, null, null, null,
                 null, e.actor(), "Сотрудник авиакомпании загрузил расписание: " + e.count() + " рейсов"));
-    }
-
-    @EventListener
-    @Order(JournalListener.ORDER)
-    public void on(QuotaUpdated e) {
-        journal.record(new JournalDraft(JournalEvent.QUOTA_UPDATED, null, null, ServiceType.HOTEL, null, null,
-                e.actor(), e.hotelId() + " " + e.date() + " total=" + e.total()));
     }
 
     private void record(JournalEvent event, Ctx ctx, String actor, String details) {

@@ -12,6 +12,7 @@ public final class Case {
     private final String givenName;
     private final String pnr;
     private final String seat;
+    private final String phone;
     private final LocalDateTime createdAt;
     private String token;
     private LocalDateTime expiresAt;
@@ -25,6 +26,7 @@ public final class Case {
         this.givenName = pass.givenName();
         this.pnr = pass.pnr();
         this.seat = pass.seat();
+        this.phone = pass.phone();
         this.createdAt = now;
         this.expiresAt = now.plus(ttl);
     }
@@ -54,6 +56,7 @@ public final class Case {
     public String givenName() { return givenName; }
     public String pnr() { return pnr; }
     public String seat() { return seat; }
+    public String phone() { return phone; }
     public String token() { return token; }
     public LocalDateTime createdAt() { return createdAt; }
     public LocalDateTime expiresAt() { return expiresAt; }

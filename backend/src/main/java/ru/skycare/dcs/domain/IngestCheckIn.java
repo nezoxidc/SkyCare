@@ -8,7 +8,6 @@ public record IngestCheckIn(
         String eventId,
         String flightNumber,
         LocalDate flightDate,
-        IngestFlight flight,
         IngestPassenger passenger,
         String pnr,
         String seat,

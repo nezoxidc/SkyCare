@@ -51,6 +51,20 @@ class BcbpParserTest {
     }
 
     @Test
+    void parsesPhoneEmbeddedInBoardingPass() {
+        String code = TestBarcodes.standard("SMIRNOV/ARTEM", "XYZ1234", "DME", "OVB", "S7", "1001", 293, "012A")
+                + " TEL:+79161234567";
+        BoardingPass bp = parser.parse(code, TODAY);
+        assertEquals("SMIRNOV", bp.surname());
+        assertEquals("ARTEM", bp.givenName());
+        assertEquals("S71001", bp.flightNumber());
+        assertEquals("+79161234567", bp.phone());
+
+        String plain = TestBarcodes.standard("PETROVA/ANNA", "XYZ9876", "SVO", "LED", "SU", "1500", 293, "004C");
+        assertEquals(null, parser.parse(plain, TODAY).phone());
+    }
+
+    @Test
     void rejectsGarbage() {
         AppException e = assertThrows(AppException.class, () -> parser.parse("hello", TODAY));
         assertEquals(ErrorCode.BCBP_INVALID, e.code());

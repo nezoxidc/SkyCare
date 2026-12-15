@@ -1,5 +1,6 @@
 package ru.skycare.config;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Clock;
 import java.time.Duration;
 import org.springframework.beans.factory.ObjectProvider;
@@ -8,6 +9,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
 import ru.skycare.caseflow.application.CaseSettings;
+import ru.skycare.caseflow.infra.JdbcCaseAuditListener;
 import ru.skycare.dcs.application.DcsIngestSettings;
 import ru.skycare.dcs.domain.IngestRepository;
 import ru.skycare.dcs.infra.InMemoryIngestRepository;
@@ -19,13 +21,20 @@ import ru.skycare.flight.infra.JdbcFlightRepository;
 import ru.skycare.journal.domain.JournalRepository;
 import ru.skycare.journal.infra.InMemoryJournalRepository;
 import ru.skycare.journal.infra.JdbcJournalRepository;
+import ru.skycare.notification.application.NotificationGateway;
+import ru.skycare.notification.infra.HttpNotificationGateway;
+import ru.skycare.partner.client.application.PartnerEmulatorClient;
+import ru.skycare.partner.client.infra.HttpPartnerEmulatorClient;
 import ru.skycare.report.domain.OperationsRepository;
 import ru.skycare.report.infra.InMemoryOperationsRepository;
 import ru.skycare.report.infra.JdbcOperationsRepository;
 
 /** Связывает настройки из файла с типами модулей: сами модули про Spring-конфигурацию ничего не знают. */
 @Configuration
-@EnableConfigurationProperties({RulesProperties.class, CaseProperties.class, DcsProperties.class})
+@EnableConfigurationProperties({
+        RulesProperties.class, CaseProperties.class, DcsProperties.class,
+        NotificationProperties.class, PartnerEmulatorProperties.class
+})
 public class AppConfig {
 
     /** Всё время в приложении берётся из этих часов — так сроки токенов и даты проверяются тестами. */
@@ -55,13 +64,13 @@ public class AppConfig {
      * В изолированных мок-тестах без БД автоматически используется InMemoryIngestRepository.
      */
     @Bean
-    public IngestRepository ingestRepository(ObjectProvider<JdbcTemplate> jdbcProvider) {
+    public IngestRepository ingestRepository(ObjectProvider<JdbcTemplate> jdbcProvider, FlightRepository flights) {
         JdbcTemplate jdbc = jdbcProvider.getIfAvailable();
-        return jdbc != null ? new JdbcIngestRepository(jdbc) : new InMemoryIngestRepository();
+        return jdbc != null ? new JdbcIngestRepository(jdbc) : new InMemoryIngestRepository(flights);
     }
 
     /**
-     * При подключённой PostgreSQL табло рейсов работает напрямую с таблицами flights и flight_delays.
+     * При подключённой PostgreSQL табло рейсов работает напрямую с таблицами data.flights и data.delays.
      * В изолированных тестах без БД используется InMemoryFlightRepository.
      */
     @Bean
@@ -77,8 +86,27 @@ public class AppConfig {
     }
 
     @Bean
-    public OperationsRepository operationsRepository(ObjectProvider<JdbcTemplate> jdbcProvider) {
+    public PartnerEmulatorClient partnerEmulatorClient(PartnerEmulatorProperties p, ObjectMapper mapper) {
+        return new HttpPartnerEmulatorClient(
+                p.baseUrl(), p.effectiveConnectTimeoutMs(), p.effectiveReadTimeoutMs(), mapper);
+    }
+
+    @Bean
+    public OperationsRepository operationsRepository(ObjectProvider<JdbcTemplate> jdbcProvider,
+                                                     PartnerEmulatorClient partnerClient) {
         JdbcTemplate jdbc = jdbcProvider.getIfAvailable();
-        return jdbc != null ? new JdbcOperationsRepository(jdbc) : new InMemoryOperationsRepository();
+        return jdbc != null
+                ? new JdbcOperationsRepository(jdbc, partnerClient)
+                : new InMemoryOperationsRepository(partnerClient);
+    }
+
+    @Bean
+    public NotificationGateway notificationGateway(NotificationProperties p, ObjectMapper mapper) {
+        return new HttpNotificationGateway(p.notificationsUrl(), mapper);
+    }
+
+    @Bean
+    public JdbcCaseAuditListener jdbcCaseAuditListener(ObjectProvider<JdbcTemplate> jdbcProvider) {
+        return new JdbcCaseAuditListener(jdbcProvider.getIfAvailable());
     }
 }

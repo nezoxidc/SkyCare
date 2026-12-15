@@ -2,7 +2,6 @@ package ru.skycare.caseflow.web;
 
 import org.springframework.stereotype.Component;
 import ru.skycare.caseflow.application.CaseDetails;
-import ru.skycare.caseflow.application.VerifyResult;
 import ru.skycare.caseflow.domain.Case;
 import ru.skycare.caseflow.domain.ServiceOrder;
 import ru.skycare.flight.web.FlightMapper;
@@ -27,12 +26,5 @@ public class CaseMapper {
 
     public ServiceResponse toResponse(ServiceOrder order) {
         return ServiceResponse.from(order);
-    }
-
-    public VerifyResponse toResponse(VerifyResult r) {
-        return new VerifyResponse(r.decision(), r.reason(), r.message(),
-                r.service() == null ? null : ServiceResponse.from(r.service()),
-                r.caze() == null ? null : PassengerResponse.from(r.caze()),
-                r.flight() == null ? null : flights.toResponse(r.flight()));
     }
 }

@@ -17,6 +17,7 @@ public final class Flight {
     private final LocalDateTime scheduledDeparture;
     private LocalDateTime actualDeparture;   // null, пока задержка не введена
     private DelaySource delaySource;
+    private String delayReason;
 
     public Flight(String id, String carrier, String flightNumber, LocalDate flightDate, String origin,
                   String destination, LocalDateTime scheduledDeparture) {
@@ -38,6 +39,7 @@ public final class Flight {
     public LocalDateTime scheduledDeparture() { return scheduledDeparture; }
     public LocalDateTime actualDeparture() { return actualDeparture; }
     public DelaySource delaySource() { return delaySource; }
+    public String delayReason() { return delayReason; }
 
     public int delayMinutes() {
         if (actualDeparture == null) return 0;
@@ -50,10 +52,16 @@ public final class Flight {
 
     /** Ввод фактического вылета. Раньше расписания быть не может. */
     public void applyDelay(LocalDateTime actual, DelaySource source) {
+        applyDelay(actual, source, null);
+    }
+
+    /** Ввод фактического вылета с причиной задержки. */
+    public void applyDelay(LocalDateTime actual, DelaySource source, String reason) {
         if (actual.isBefore(scheduledDeparture)) {
             throw new AppException(ErrorCode.INVALID_DELAY, "Факт вылета раньше расписания");
         }
         this.actualDeparture = actual;
         this.delaySource = source == null ? DelaySource.MANUAL : source;
+        this.delayReason = (reason == null || reason.isBlank()) ? null : reason.trim();
     }
 }

@@ -35,7 +35,6 @@ import ru.skycare.flight.domain.DelaySource;
 import ru.skycare.flight.domain.FlightFilter;
 import ru.skycare.flight.domain.FlightStatus;
 import ru.skycare.journal.domain.JournalEntry;
-import ru.skycare.partner.hotel.application.Booking;
 import ru.skycare.journal.domain.JournalEvent;
 import ru.skycare.report.application.Summary;
 
@@ -126,7 +125,7 @@ class ScenarioTest {
         assertEquals(ServiceStatus.ISSUED, hotel.status());
         assertEquals("Аэро Плаза", hotel.providerName());
         assertEquals("BRN-0001", hotel.reference());
-        assertEquals(1, app.quotaService.quota("HT-01", DAY).booked());
+        assertEquals(1, app.quotas.get("HT-01", DAY).booked());
 
         assertEquals(3, app.ordering.issueAll(caseId, "terminal").services().size());   // ничего не дублируется
         assertEquals(ErrorCode.ALREADY_ISSUED, codeOf(() -> app.ordering.order(caseId, ServiceType.HOTEL, "x")));
@@ -180,7 +179,7 @@ class ScenarioTest {
         CaseDetails after = app.ordering.refuse(caseId, of(issued, ServiceType.HOTEL).id(), "passenger");
         assertEquals(ServiceStatus.CANCELLED, of(after, ServiceType.HOTEL).status());
         assertEquals(ReasonCode.PASSENGER_REFUSED, of(after, ServiceType.HOTEL).reasonCode());
-        assertEquals(0, app.quotaService.quota("HT-01", DAY).booked());
+        assertEquals(0, app.quotas.get("HT-01", DAY).booked());
         assertEquals(ServiceStatus.ISSUED, app.ordering.order(caseId, ServiceType.HOTEL, "passenger").status());
     }
 
@@ -194,7 +193,7 @@ class ScenarioTest {
 
     @Test
     void noQuotaGoesToManualMode() {
-        app.quotaService.setQuota("HT-01", DAY, 1, "hotel");
+        app.quotas.updateTotal("HT-01", DAY, 1);
         ServiceOrder first = app.ordering.order(app.scans.scan(CONTRACT_SAMPLE).caze().id(), ServiceType.HOTEL, "t");
         String second = app.scans.scan(TestBarcodes.onSu1234("PETROV/OLEG", "PTR2222", "013B")).caze().id();
         ServiceOrder manual = app.ordering.order(second, ServiceType.HOTEL, "t");
@@ -202,12 +201,12 @@ class ScenarioTest {
         assertEquals(ServiceStatus.MANUAL_REQUIRED, manual.status());
         assertEquals(ReasonCode.NO_QUOTA, manual.reasonCode());
         assertEquals(1, app.reports.summary().manualRequired());
-        assertEquals(ErrorCode.QUOTA_BELOW_BOOKED, codeOf(() -> app.quotaService.setQuota("HT-01", DAY, 0, "hotel")));
+        assertTrue(app.quotas.updateTotal("HT-01", DAY, 0).isEmpty());
     }
 
     @Test
     void parallelOrdersNeverExceedQuota() throws Exception {
-        app.quotaService.setQuota("HT-01", DAY, 3, "hotel");
+        app.quotas.updateTotal("HT-01", DAY, 3);
         List<String> caseIds = new ArrayList<>();
         for (int i = 0; i < 10; i++) {
             String seat = (10 + i) + "A";
@@ -229,7 +228,7 @@ class ScenarioTest {
             }
             assertEquals(3, issued);
             assertEquals(7, manual);
-            assertEquals(3, app.quotaService.quota("HT-01", DAY).booked());
+            assertEquals(3, app.quotas.get("HT-01", DAY).booked());
         } finally {
             pool.shutdownNow();
         }
@@ -249,16 +248,16 @@ class ScenarioTest {
         assertEquals(ServiceStatus.CANCELLED, of(after, ServiceType.TRANSFER).status());
         assertEquals(ReasonCode.DELAY_REDUCED, of(after, ServiceType.TRANSFER).reasonCode());
         assertEquals(ServiceStatus.ISSUED, of(after, ServiceType.BAGGAGE).status());   // 330 мин > 120
-        assertEquals(1, app.quotaService.quota("HT-01", DAY).booked());                // оказанный номер остаётся занятым
+        assertEquals(1, app.quotas.get("HT-01", DAY).booked());                // оказанный номер остаётся занятым
         assertEquals(ReasonCode.SERVICE_CANCELLED, verify(ServiceType.TRANSFER).reason());
     }
 
     @Test
     void reducedDelayReturnsRoomToQuota() {
         app.ordering.issueAll(app.scans.scan(CONTRACT_SAMPLE).caze().id(), "t");
-        assertEquals(1, app.quotaService.quota("HT-01", DAY).booked());
+        assertEquals(1, app.quotas.get("HT-01", DAY).booked());
         app.flightService.updateDelay("FL-1001", LocalDateTime.parse(LATE_DELAY), null, null, "airline");
-        assertEquals(0, app.quotaService.quota("HT-01", DAY).booked());
+        assertEquals(0, app.quotas.get("HT-01", DAY).booked());
     }
 
     @Test
@@ -314,8 +313,8 @@ class ScenarioTest {
         assertEquals("admin", app.caseAccess.requireAccess(admin, caseId));
         assertEquals(ErrorCode.FORBIDDEN, codeOf(() -> app.caseAccess.requireAccess(terminal, caseId)));
 
-        app.access.require(admin, Role.HOTEL);   // админ проходит везде
-        assertEquals(ErrorCode.FORBIDDEN, codeOf(() -> app.access.require(airline, Role.HOTEL)));
+        app.access.require(admin, Role.DCS_PROVIDER);   // админ проходит везде
+        assertEquals(ErrorCode.FORBIDDEN, codeOf(() -> app.access.require(airline, Role.DCS_PROVIDER)));
         assertEquals(ErrorCode.UNAUTHORIZED, codeOf(() -> app.auth.login("airline", "wrong")));
         assertEquals(ErrorCode.UNAUTHORIZED, codeOf(() -> app.auth.login("nobody", "demo")));
     }
@@ -350,18 +349,6 @@ class ScenarioTest {
     private static int indexOf(List<JournalEntry> log, JournalEvent event) {
         for (int i = 0; i < log.size(); i++) if (log.get(i).event() == event) return i;
         return -1;
-    }
-
-    @Test
-    void hotelBookingsListContainsOnlyThisHotel() {
-        app.ordering.issueAll(app.scans.scan(CONTRACT_SAMPLE).caze().id(), "t");
-        List<Booking> list = app.bookings.bookings("HT-01", null);
-        assertEquals(1, list.size());
-        assertEquals("BRN-0001", list.get(0).reference());
-        assertEquals("IVANOV", list.get(0).surname());
-        assertEquals("SU1234", list.get(0).flightNumber());
-        assertEquals(0, app.bookings.bookings("HT-01", ServiceStatus.REDEEMED).size());
-        assertEquals(ErrorCode.HOTEL_NOT_FOUND, codeOf(() -> app.bookings.bookings("HT-99", null)));
     }
 
     @Test

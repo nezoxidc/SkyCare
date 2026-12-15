@@ -2,10 +2,9 @@
 """
 Генератор реалистичного датасета поставщика данных DCS (имитация S7 Airlines) для SkyCare:
 1. 100 000 реалистичных пассажиров (граждане РФ + иностранцы: KZ, BY, UZ, AM, KG, TR, DE, CN, AE, FR, US).
-2. Расписание рейсов: 100 рейсов/сутки на 90 дней вперёд (9 000 рейсов).
+2. Расписание рейсов: 100 рейсов/сутки на 90 дней вперёд (9 000 рейсов) — JSON для загрузки сотрудником авиакомпании через HTTP API.
 3. Факты регистрации (посадочные талоны): ~200 пассажиров на рейс на завтра и послезавтра (40 000 регистраций)
-   с валидными 60-символьными штрихкодами IATA Resolution 792 BCBP.
-4. Одноразовый SQL-скрипт seed_postgres.sql для быстрой вставки валидных данных напрямую в PostgreSQL.
+   с валидными 60-символьными штрихкодами IATA Resolution 792 BCBP — JSON для потоковой отправки в HTTP API SkyCare.
 """
 from __future__ import annotations
 
@@ -13,7 +12,7 @@ import argparse
 import json
 import random
 import time
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -114,6 +113,17 @@ CITIZENSHIP_WEIGHTS = [
     ("RU", 68), ("KZ", 8), ("BY", 6), ("UZ", 5), ("TR", 4), ("DE", 3), ("CN", 3), ("AE", 1.5), ("AM", 1.5)
 ]
 
+INTL_DIAL_CODES: dict[str, str] = {
+    "KZ": "+77",
+    "BY": "+375",
+    "UZ": "+998",
+    "TR": "+90",
+    "DE": "+49",
+    "CN": "+86",
+    "AE": "+971",
+    "AM": "+374",
+}
+
 # Реалистичная маршрутная сеть S7 Airlines (хабы DME и OVB)
 S7_ROUTES = [
     ("DME", "OVB"), ("OVB", "DME"), ("DME", "LED"), ("LED", "DME"), ("DME", "AER"), ("AER", "DME"),
@@ -132,15 +142,19 @@ PNR_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
 
 def format_bcbp(surname: str, given: str, pnr: str, origin: str, dest: str,
-                carrier: str, flight_digits: str, julian_day: int, seat: str, seq_num: int) -> str:
-    """Формирует строго 60-символьный штрихкод IATA Resolution 792 (формат M)."""
+                carrier: str, flight_digits: str, julian_day: int, seat: str, seq_num: int,
+                phone: str | None = None) -> str:
+    """Формирует 60-символьный штрихкод IATA Resolution 792 (формат M) + опциональный телефон пассажира."""
     full_name = f"{surname}/{given}"[:20].ljust(20)
     pnr_field = pnr[:7].ljust(7)
     carrier_field = carrier[:3].ljust(3)
     flight_field = flight_digits[:5].ljust(5)
     seat_field = seat.rjust(4, "0")[:4]
     seq_field = f"{seq_num:04d} "
-    return f"M1{full_name}E{pnr_field}{origin}{dest}{carrier_field}{flight_field}{julian_day:03d}Y{seat_field}{seq_field}000"
+    core = f"M1{full_name}E{pnr_field}{origin}{dest}{carrier_field}{flight_field}{julian_day:03d}Y{seat_field}{seq_field}000"
+    if phone:
+        return f"{core} TEL:{phone}"
+    return core
 
 
 def generate_passengers(count: int, rng: random.Random) -> list[dict]:
@@ -172,10 +186,13 @@ def generate_passengers(count: int, rng: random.Random) -> list[dict]:
             patronymic = None
             doc_type = prof["doc"][0]
             doc_number = f"{country}{10000000 + i:08d}"
-            phone = f"+{10 + (hash(country) % 80):02d}{100000000 + i:09d}"
+            dial = INTL_DIAL_CODES.get(country, "+44")
+            phone = f"{dial}{100000000 + (i * 13 % 899999999):09d}"
 
+        full_name = f"{surname} {given}" + (f" {patronymic}" if patronymic else "")
         out.append({
             "external_id": f"PAX-{i:06d}",
+            "full_name": full_name,
             "surname": surname,
             "given_name": given,
             "patronymic": patronymic,
@@ -222,15 +239,25 @@ def generate_flights(start_day: date, days: int, per_day: int, rng: random.Rando
 
 
 def generate_check_ins(passengers: list[dict], flights: list[dict],
-                       checkins_days: int, pax_per_flight: int, rng: random.Random, run_tag: str = "0042") -> list[dict]:
-    """Регистрации на рейсы завтра и послезавтра (~200 чел. на рейс)."""
-    target_dates = sorted({f["flight_date"] for f in flights})[:checkins_days]
-    target_flights = [f for f in flights if f["flight_date"] in target_dates]
+                       checkins_window_hours: int, pax_per_flight: int, rng: random.Random,
+                       run_tag: str = "0042", now_utc: datetime | None = None) -> list[dict]:
+    """Регистрации строго на ближайшие вылеты в окне [now + 15 мин, now + window_hours] (~200 чел./рейс)."""
+    ref_now = now_utc or datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
+    win_start = ref_now + timedelta(minutes=15)
+    win_end = ref_now + timedelta(hours=max(1, checkins_window_hours))
+
+    target_flights = [
+        f for f in flights
+        if win_start <= datetime.fromisoformat(f["scheduled_departure"]) <= win_end
+    ]
+    if not target_flights:
+        # Запасной вариант для крошечных тестовых выборок (например, 2-3 рейса/сутки)
+        upcoming = [f for f in flights if datetime.fromisoformat(f["scheduled_departure"]) >= ref_now]
+        target_flights = upcoming[: max(1, min(len(upcoming), 3))]
 
     check_ins: list[dict] = []
     total_pax = len(passengers)
     evt_seq = 1
-    now = datetime.now().replace(microsecond=0)
 
     for f in target_flights:
         n_pax = min(pax_per_flight, f["capacity"], total_pax)
@@ -245,16 +272,17 @@ def generate_check_ins(passengers: list[dict], flights: list[dict],
             col = SEAT_LETTERS[seat_idx % 6]
             seat = f"{row}{col}"
             pnr = "".join(rng.choices(PNR_CHARS, k=6))
-            checked_at = now - timedelta(minutes=rng.randint(1, 360))
+            checked_at = ref_now - timedelta(minutes=rng.randint(1, 180))
             barcode = format_bcbp(
                 p["surname"], p["given_name"], pnr, f["origin"], f["destination"],
-                f["carrier"], digits, julian, seat, seat_idx + 1
+                f["carrier"], digits, julian, seat, seat_idx + 1, p.get("phone")
             )
             check_ins.append({
                 "event_id": f"S7-EVT-{f['flight_date'].replace('-', '')}-{run_tag}-{evt_seq:07d}",
                 "flight_number": f["flight_number"],
                 "flight_date": f["flight_date"],
-                "flight": f,
+                "full_name": p["full_name"],
+                "phone": p["phone"],
                 "passenger": p,
                 "pnr": pnr,
                 "seat": seat,
@@ -270,70 +298,6 @@ def generate_check_ins(passengers: list[dict], flights: list[dict],
     return check_ins
 
 
-def sql_str(v: str | None) -> str:
-    if v is None:
-        return "NULL"
-    return "'" + v.replace("'", "''") + "'"
-
-
-def write_sql_seed(path: Path, flights: list[dict], check_ins: list[dict], sample_limit: int = 500) -> None:
-    """Генерирует одноразовый SQL-скрипт вставки валидных данных прямо в общую PostgreSQL команды."""
-    sample_checkins = check_ins[:sample_limit]
-    used_flights = {(c["flight_number"], c["flight_date"]): c["flight"] for c in sample_checkins}
-    used_pax = {(c["passenger"]["document_type"], c["passenger"]["document_number"]): c["passenger"] for c in sample_checkins}
-    used_airports = sorted({f["origin"] for f in used_flights.values()} | {f["destination"] for f in used_flights.values()})
-
-    lines = [
-        "-- Одноразовый SQL-скрипт вставки валидных тестовых данных S7 DCS в общую PostgreSQL команды",
-        f"-- Сгенерировано: {datetime.now().isoformat(timespec='seconds')}",
-        "BEGIN;",
-        "",
-        "INSERT INTO data.airlines (name, iata_code) VALUES ('S7 Airlines', 'S7') ON CONFLICT DO NOTHING;",
-        "",
-    ]
-    for ap in used_airports:
-        lines.append(
-            f"INSERT INTO data.airports (iata_code, name, city, country) "
-            f"VALUES ({sql_str(ap)}, {sql_str('Airport ' + ap)}, {sql_str(ap)}, 'Russia') "
-            "ON CONFLICT (iata_code) DO NOTHING;"
-        )
-    lines.append("")
-    for f in used_flights.values():
-        lines.append(
-            "INSERT INTO data.flights (airline_id, flight_number, departure_airport_id, arrival_airport_id, scheduled_departure) "
-            f"SELECT a.id, {sql_str(f['flight_number'])}, dep.id, arr.id, ({sql_str(f['scheduled_departure'])}::timestamp AT TIME ZONE 'UTC') "
-            f"FROM data.airlines a, data.airports dep, data.airports arr "
-            f"WHERE TRIM(a.iata_code) = {sql_str(f['carrier'])} AND TRIM(dep.iata_code) = {sql_str(f['origin'])} AND TRIM(arr.iata_code) = {sql_str(f['destination'])} "
-            "ON CONFLICT (flight_number, scheduled_departure) DO NOTHING;"
-        )
-    lines.append("")
-    for p in used_pax.values():
-        full_name = f"{p['surname']} {p['given_name']}" + (f" {p['patronymic']}" if p.get("patronymic") else "")
-        lines.append(
-            "INSERT INTO data.passengers (full_name, external_id, surname, given_name, patronymic, birth_date, gender, citizenship, document_type, document_number, phone, email) "
-            f"VALUES ({sql_str(full_name)}, {sql_str(p['external_id'])}, {sql_str(p['surname'])}, {sql_str(p['given_name'])}, {sql_str(p['patronymic'])}, "
-            f"{sql_str(p['birth_date'])}, {sql_str(p['gender'])}, {sql_str(p['citizenship'])}, "
-            f"{sql_str(p['document_type'])}, {sql_str(p['document_number'])}, {sql_str(p['phone'])}, {sql_str(p['email'])}) "
-            "ON CONFLICT (document_type, document_number) WHERE document_type IS NOT NULL AND document_number IS NOT NULL DO NOTHING;"
-        )
-    lines.append("")
-    for c in sample_checkins:
-        p = c["passenger"]
-        f = c["flight"]
-        lines.append(
-            "INSERT INTO dictionaries.boarding_passes (passenger_id, flight_id, seat_number, scanned_at, event_id, pnr, compartment, sequence_number, barcode, dcs_provider, checked_in, checked_in_at) "
-            f"SELECT p.id, f.id, {sql_str(c['seat'])}, CURRENT_TIMESTAMP, {sql_str(c['event_id'])}, {sql_str(c['pnr'])}, {sql_str(c['compartment'])}, "
-            f"{sql_str(c['sequence_number'])}, {sql_str(c['barcode'])}, {sql_str(c['provider'])}, TRUE, ({sql_str(c['checked_in_at'])}::timestamp AT TIME ZONE 'UTC') "
-            f"FROM data.flights f, data.passengers p "
-            f"WHERE f.flight_number = {sql_str(c['flight_number'])} AND f.scheduled_departure = ({sql_str(f['scheduled_departure'])}::timestamp AT TIME ZONE 'UTC') "
-            f"AND p.document_type = {sql_str(p['document_type'])} AND p.document_number = {sql_str(p['document_number'])} "
-            "ON CONFLICT DO NOTHING;"
-        )
-    lines.append("")
-    lines.append("COMMIT;")
-    path.write_text("\n".join(lines), encoding="utf-8")
-
-
 def generate_all(
     out_dir: Path = DEFAULT_OUT,
     passengers_count: int = 100_000,
@@ -342,36 +306,45 @@ def generate_all(
     checkins_days: int = 2,
     pax_per_flight: int = 200,
     seed: int = 42,
+    checkins_window_hours: int = 12,
 ) -> dict:
     t0 = time.perf_counter()
     rng = random.Random(seed)
     out_dir.mkdir(parents=True, exist_ok=True)
-    start_day = date.today() + timedelta(days=1)
+    now_utc = datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
+    start_day = now_utc.date()
 
     passengers = generate_passengers(passengers_count, rng)
     flights = generate_flights(start_day, days, flights_per_day, rng)
-    check_ins = generate_check_ins(passengers, flights, checkins_days, pax_per_flight, rng, run_tag=f"{seed % 10000:04d}")
+    check_ins = generate_check_ins(
+        passengers,
+        flights,
+        checkins_window_hours,
+        pax_per_flight,
+        rng,
+        run_tag=f"{seed % 10000:04d}",
+        now_utc=now_utc,
+    )
 
     (out_dir / "passengers.json").write_text(json.dumps(passengers, ensure_ascii=False), encoding="utf-8")
     (out_dir / "flights.json").write_text(json.dumps(flights, ensure_ascii=False), encoding="utf-8")
     (out_dir / "check_ins.json").write_text(json.dumps(check_ins, ensure_ascii=False), encoding="utf-8")
-    write_sql_seed(out_dir / "seed_postgres.sql", flights, check_ins, sample_limit=500)
 
     meta = {
-        "generated_at": datetime.now().isoformat(timespec="seconds"),
+        "generated_at": now_utc.isoformat(timespec="seconds") + "Z",
         "start_date": start_day.isoformat(),
         "passengers_count": len(passengers),
         "flights_count": len(flights),
         "flights_days": days,
         "flights_per_day": flights_per_day,
         "check_ins_count": len(check_ins),
+        "check_ins_window_hours": checkins_window_hours,
         "check_ins_days": checkins_days,
         "elapsed_sec": round(time.perf_counter() - t0, 2),
         "files": {
             "passengers": str(out_dir / "passengers.json"),
             "flights": str(out_dir / "flights.json"),
             "check_ins": str(out_dir / "check_ins.json"),
-            "seed_sql": str(out_dir / "seed_postgres.sql"),
         },
     }
     (out_dir / "metadata.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -384,7 +357,7 @@ def main() -> None:
     ap.add_argument("--passengers", type=int, default=100_000)
     ap.add_argument("--days", type=int, default=90)
     ap.add_argument("--flights-per-day", type=int, default=100)
-    ap.add_argument("--checkins-days", type=int, default=2)
+    ap.add_argument("--checkins-window-hours", type=int, default=12)
     ap.add_argument("--pax-per-flight", type=int, default=200)
     ap.add_argument("--seed", type=int, default=42)
     args = ap.parse_args()
@@ -394,9 +367,9 @@ def main() -> None:
         passengers_count=args.passengers,
         days=args.days,
         flights_per_day=args.flights_per_day,
-        checkins_days=args.checkins_days,
         pax_per_flight=args.pax_per_flight,
         seed=args.seed,
+        checkins_window_hours=args.checkins_window_hours,
     )
     print(json.dumps(meta, ensure_ascii=False, indent=2))
 

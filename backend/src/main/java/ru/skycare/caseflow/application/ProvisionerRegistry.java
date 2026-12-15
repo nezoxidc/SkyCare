@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Map;
 import org.springframework.stereotype.Service;
 import ru.skycare.caseflow.domain.Allocation;
+import ru.skycare.caseflow.domain.Case;
 import ru.skycare.caseflow.domain.ServiceOrder;
 import ru.skycare.entitlement.domain.ServiceType;
 import ru.skycare.flight.domain.Flight;
@@ -25,6 +26,10 @@ public class ProvisionerRegistry {
 
     public Allocation allocate(ServiceType type, Flight flight, int orderNumber) {
         return byType.get(type).allocate(flight, orderNumber);
+    }
+
+    public Allocation allocate(ServiceType type, Case caze, Flight flight, int orderNumber) {
+        return byType.get(type).allocate(caze, flight, orderNumber);
     }
 
     public void release(ServiceOrder order) {

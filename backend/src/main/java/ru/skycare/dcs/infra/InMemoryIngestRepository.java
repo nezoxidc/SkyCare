@@ -2,80 +2,72 @@ package ru.skycare.dcs.infra;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 import ru.skycare.dcs.domain.DcsPassenger;
 import ru.skycare.dcs.domain.DcsProvider;
 import ru.skycare.dcs.domain.IngestCheckIn;
-import ru.skycare.dcs.domain.IngestFlight;
 import ru.skycare.dcs.domain.IngestPassenger;
 import ru.skycare.dcs.domain.IngestRepository;
 import ru.skycare.dcs.domain.IngestStats;
 import ru.skycare.dcs.domain.StoredCheckIn;
+import ru.skycare.flight.domain.Flight;
+import ru.skycare.flight.domain.FlightRepository;
 
 /** In-memory реализация IngestRepository для изолированных юнит- и мок-тестов без PostgreSQL. */
 public class InMemoryIngestRepository implements IngestRepository {
+    private final FlightRepository flights;
     private final AtomicLong flightSeq = new AtomicLong(1);
-    private final AtomicLong passengerSeq = new AtomicLong(1);
-    private final AtomicLong checkInSeq = new AtomicLong(1);
+    private final AtomicLong passSeq = new AtomicLong(1);
 
     private final Map<String, Long> flightKeyToId = new ConcurrentHashMap<>();
-    private final Map<Long, IngestFlight> flightsById = new ConcurrentHashMap<>();
-    private final Map<String, Long> passengerDocToId = new ConcurrentHashMap<>();
-    private final Map<Long, IngestPassenger> passengersById = new ConcurrentHashMap<>();
+    private final Map<Long, Flight> flightsById = new ConcurrentHashMap<>();
+    private final Set<String> uniquePassengers = ConcurrentHashMap.newKeySet();
 
     private final Map<String, Long> eventIdIndex = new ConcurrentHashMap<>();
     private final Map<String, Long> flightPaxIndex = new ConcurrentHashMap<>();
     private final Map<Long, StoredCheckIn> checkInsById = new ConcurrentHashMap<>();
 
-    @Override
-    public synchronized long upsertFlight(IngestFlight f) {
-        String key = norm(f.flightNumber()) + "|" + f.flightDate();
-        long id = flightKeyToId.computeIfAbsent(key, k -> flightSeq.getAndIncrement());
-        flightsById.put(id, f);
-        return id;
+    public InMemoryIngestRepository(FlightRepository flights) {
+        this.flights = flights;
     }
 
     @Override
-    public int upsertFlightsBatch(List<IngestFlight> flights) {
-        for (IngestFlight f : flights) upsertFlight(f);
-        return flights.size();
+    public synchronized Optional<Long> findFlightId(String flightNumber, LocalDate flightDate) {
+        return flights.findByNumberAndDate(null, flightNumber, flightDate).map(f -> {
+            String key = norm(f.flightNumber()) + "|" + f.flightDate();
+            long id = flightKeyToId.computeIfAbsent(key, k -> flightSeq.getAndIncrement());
+            flightsById.put(id, f);
+            return id;
+        });
     }
 
     @Override
-    public synchronized long upsertPassenger(IngestPassenger p) {
-        String key = norm(p.documentType()) + "|" + norm(p.documentNumber());
-        long id = passengerDocToId.computeIfAbsent(key, k -> passengerSeq.getAndIncrement());
-        passengersById.put(id, p);
-        return id;
-    }
-
-    @Override
-    public Optional<Long> findFlightId(String flightNumber, LocalDate flightDate) {
-        return Optional.ofNullable(flightKeyToId.get(norm(flightNumber) + "|" + flightDate));
-    }
-
-    @Override
-    public synchronized Optional<StoredCheckIn> insertCheckInIfAbsent(long flightId, long passengerId, IngestCheckIn c) {
-        String fpKey = flightId + "|" + passengerId;
+    public synchronized Optional<StoredCheckIn> insertCheckInIfAbsent(long flightId, IngestCheckIn c) {
+        IngestPassenger p = c.passenger();
+        String fullName = buildFullName(p);
+        String paxIdentity = (p.documentType() != null && !p.documentType().isBlank()
+                && p.documentNumber() != null && !p.documentNumber().isBlank())
+                ? norm(p.documentType()) + "|" + norm(p.documentNumber())
+                : fullName;
+        String fpKey = flightId + "|" + paxIdentity;
         if (eventIdIndex.containsKey(c.eventId()) || flightPaxIndex.containsKey(fpKey)) {
             return Optional.empty();
         }
-        IngestFlight f = flightsById.get(flightId);
-        IngestPassenger p = passengersById.get(passengerId);
-        long id = checkInSeq.getAndIncrement();
+        Flight f = flightsById.get(flightId);
+        long id = passSeq.getAndIncrement();
         LocalDateTime now = LocalDateTime.now();
         StoredCheckIn stored = new StoredCheckIn(
-                id, c.eventId(), flightId, passengerId,
+                id, c.eventId(), flightId, id,
                 norm(f.flightNumber()), f.flightDate(), norm(f.origin()), norm(f.destination()),
                 norm(p.surname()), norm(p.givenName()), norm(p.citizenship()),
-                norm(p.documentType()), norm(p.documentNumber()),
+                norm(p.documentType()), norm(p.documentNumber()), p.phone(),
                 norm(c.pnr()), norm(c.seat()),
                 c.compartment() == null ? "Y" : norm(c.compartment()),
                 c.barcode(),
@@ -84,6 +76,7 @@ public class InMemoryIngestRepository implements IngestRepository {
                 now);
         eventIdIndex.put(c.eventId(), id);
         flightPaxIndex.put(fpKey, id);
+        uniquePassengers.add(paxIdentity);
         checkInsById.put(id, stored);
         return Optional.of(stored);
     }
@@ -97,7 +90,7 @@ public class InMemoryIngestRepository implements IngestRepository {
                         && c.surname().equals(ns) && c.pnr().equals(np))
                 .findFirst()
                 .map(c -> new DcsPassenger(c.flightNumber(), c.flightDate(), c.surname(), c.givenName(),
-                        c.pnr(), c.seat(), true, c.provider()));
+                        c.pnr(), c.seat(), true, c.provider(), c.phone()));
     }
 
     @Override
@@ -107,7 +100,7 @@ public class InMemoryIngestRepository implements IngestRepository {
                 .filter(c -> c.flightNumber().equals(nf) && c.flightDate().equals(flightDate))
                 .sorted(Comparator.comparing(StoredCheckIn::seat))
                 .map(c -> new DcsPassenger(c.flightNumber(), c.flightDate(), c.surname(), c.givenName(),
-                        c.pnr(), c.seat(), true, c.provider()))
+                        c.pnr(), c.seat(), true, c.provider(), c.phone()))
                 .toList();
     }
 
@@ -125,8 +118,15 @@ public class InMemoryIngestRepository implements IngestRepository {
                 .map(StoredCheckIn::receivedAt)
                 .max(Comparator.naturalOrder())
                 .orElse(null);
-        return new IngestStats("memory", passengersById.size(), flightsById.size(), checkInsById.size(),
+        return new IngestStats("memory", uniquePassengers.size(), flights.findAll().size(), checkInsById.size(),
                 duplicatesRejected, last);
+    }
+
+    private static String buildFullName(IngestPassenger p) {
+        String sur = norm(p.surname());
+        String giv = norm(p.givenName());
+        String pat = p.patronymic() == null || p.patronymic().isBlank() ? null : norm(p.patronymic());
+        return pat == null ? (sur + " " + giv).trim() : (sur + " " + giv + " " + pat).trim();
     }
 
     private static String norm(String s) {

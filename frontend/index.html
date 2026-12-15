@@ -1415,7 +1415,7 @@
   // ONLY 2 staff roles per C4/C2 diagrams: Airline Staff and SkyCare Administrator (passengers enter via boarding pass!)
   const STAFF_ACCOUNTS = [
     { login: 'airline', password: 'demo', role: 'airline_staff', group: 'skycare', name: 'Сотрудник авиакомпании', sub: 'Загрузка рейсов, задержки, журнал',       partner_id: null },
-    { login: 'admin',   password: 'demo', role: 'admin',         group: 'skycare', name: 'Администратор SkyCare',  sub: 'Мониторинг БД, журнал, настройки ФАП-82', partner_id: null }
+    { login: 'admin',   password: 'demo', role: 'admin',         group: 'skycare', name: 'Администратор SkyCare',  sub: 'Сводка, журнал, правила ФАП-82',          partner_id: null }
   ];
 
   const SAMPLE_PASSES = [
@@ -1423,25 +1423,25 @@
       name: 'IVANOV IVAN', flight: 'SU1234', route: 'LED → SVO', seat: '12A',
       tag: 'Задержка 8 ч 40 мин', tagCls: 'pill-sky',
       note: 'Положены отель, трансфер и багаж',
-      barcode: 'M1IVANOV/IVAN       EABC1234LEDSVOSU 1234 293Y012A0001 00'
+      barcode: 'M1IVANOV/IVAN       EABC1234LEDSVOSU 1234 293Y012A0001 00 TEL:+79161000001'
     },
     {
       name: 'MOROZOVA DARIA', flight: 'SU2100', route: 'LED → KGD', seat: '7C',
       tag: 'Ночной · 6 ч 30 мин', tagCls: 'pill-sky',
       note: 'Ночной порог 6 ч — все услуги',
-      barcode: 'M1MOROZOVA/DARIA    EKGD2100LEDKGDSU 2100 293Y007C0002 00'
+      barcode: 'M1MOROZOVA/DARIA    EKGD2100LEDKGDSU 2100 293Y007C0002 00 TEL:+79161000007'
     },
     {
       name: 'ORLOV SERGEY', flight: 'SU1742', route: 'SVO → KZN', seat: '18B',
       tag: 'Задержка 3 ч 30 мин', tagCls: 'pill-warn',
       note: 'Положено только хранение багажа',
-      barcode: 'M1ORLOV/SERGEY      EKZN1742SVOKZNSU 1742 293Y018B0003 00'
+      barcode: 'M1ORLOV/SERGEY      EKZN1742SVOKZNSU 1742 293Y018B0003 00 TEL:+79161000008'
     },
     {
       name: 'SOKOLOV DMITRY', flight: 'SU1500', route: 'SVO → LED', seat: '4A',
       tag: 'По расписанию', tagCls: 'pill-ok',
       note: 'Услуги не положены',
-      barcode: 'M1SOKOLOV/DMITRY    ELED1500SVOLEDSU 1500 293Y004A0004 00'
+      barcode: 'M1SOKOLOV/DMITRY    ELED1500SVOLEDSU 1500 293Y004A0004 00 TEL:+79161000005'
     }
   ];
 
@@ -1461,26 +1461,24 @@
       currentStaff: null,
       activeTab: 'overview',
 
-      // Staff login form
-      selectedStaffLogin: 'airline',
-      loginInput: 'airline',
-      passInput: 'demo',
+      // Staff login form (empty — no prefilled test credentials)
+      loginInput: '',
+      passInput: '',
       loginError: null,
 
-      // Backend connection (Live API + graceful demo fallback)
+      // Backend connection
       backendUrl: (window.location.protocol === 'http:' || window.location.protocol === 'https:')
         ? (window.location.origin + '/')
         : 'http://localhost:8080/',
-      backendHealth: null,
       liveMode: false,
       authToken: null,
       terminalToken: null,
-      dcsApiKey: 'skycare-dcs-demo-key',
       dcsStats: null,
       dcsRecent: [],
       reportSummary: null,
       ops: null,
       flightSearch: '',
+      flightStatusFilter: 'all',
 
       seqCase: 3,
       seqService: 7,
@@ -1556,22 +1554,6 @@
       newFlightTime: '11:30',
       importJsonDraft: '',
       importFeedback: null,
-      emulatorUrl: (window.location.protocol === 'http:' || window.location.protocol === 'https:')
-        ? (window.location.origin + '/emulators-api')
-        : 'http://localhost:8081/api',
-      emulatorUiUrl: (window.location.protocol === 'http:' || window.location.protocol === 'https:')
-        ? (window.location.protocol + '//' + window.location.hostname + ':8081/')
-        : 'http://localhost:8081/',
-
-      hotelBarcode: SEED_PETROVA,
-      hotelVerify: null,
-      hotelFilter: 'all',
-
-      driverBarcode: SEED_PETROVA,
-      driverFeedback: null,
-
-      storageBarcode: SEED_PETROVA,
-      storageVerify: null,
 
       journalFlightFilter: 'ALL',
       journalCatFilter: 'all'
@@ -1632,11 +1614,14 @@
     const rx = /^M1([A-Z\s'-]+)\/([A-Z\s'-]+?)\s+E([A-Z0-9]{6,7})\s*([A-Z]{3})([A-Z]{3})([A-Z0-9]{2})\s*([0-9]{3,4})\s*(\d{3})([A-Z])(\d{3}[A-Z])/;
     const m = s.match(rx);
     if (!m) return { error: 'Штрихкод не распознан. Ожидается формат посадочного талона IATA BCBP (M1…).' };
+    const pm = s.match(/(?:TEL|PHONE|PH):\s*(\+?\d[\d\-]{6,18}\d)/i);
     return {
       surname: m[1].trim(), given_name: m[2].trim(), pnr: m[3].trim(),
       origin: m[4], destination: m[5],
       flight_number: m[6].trim() + (m[7].replace(/^0+/, '') || '0'),
-      seat: m[10].replace(/^0+/, ''), barcode: s
+      seat: m[10].replace(/^0+/, ''),
+      phone: pm ? pm[1].replace(/-/g, '') : null,
+      barcode: s
     };
   }
 
@@ -1648,9 +1633,6 @@
   const latestSrv    = (c, t) => { const a = c.services.filter(s => s.service_type === t); return a.length ? a[a.length - 1] : null; };
 
   function hotelBooked() {
-    if (state.liveMode && typeof state.hotel.quota_booked_server === 'number') {
-      return state.hotel.quota_booked_server;
-    }
     let n = 0;
     state.cases.forEach(c => c.services.forEach(s => { if (s.service_type === 'hotel' && ['issued', 'redeemed', 'completed'].includes(s.status)) n++; }));
     return n;
@@ -1691,6 +1673,23 @@
     return ((p.surname[0] || '') + (p.given_name[0] || '')).toUpperCase();
   }
 
+  function eventLabel(ev) {
+    const map = {
+      FLIGHT_UPLOADED: 'Загружен рейс',
+      FLIGHT_DELAY_UPDATED: 'Обновлена задержка',
+      CASE_CREATED: 'Регистрация / обращение',
+      SERVICE_ISSUED: 'Услуга назначена',
+      SERVICE_REDEEMED: 'Услуга оказана',
+      SERVICE_COMPLETED: 'Услуга завершена',
+      SERVICE_CANCELLED: 'Услуга отменена',
+      SERVICE_MANUAL_REQUIRED: 'Требуется помощь',
+      VERIFY_ALLOW: 'Проверка: разрешено',
+      VERIFY_DENY: 'Проверка: отказ',
+      QUOTA_UPDATED: 'Обновлена квота'
+    };
+    return map[ev] || ev;
+  }
+
   function statusPill(st) {
     const m = {
       issued:          ['Оформлена',       'pill-ok',    ICO.check],
@@ -1714,13 +1713,12 @@
     return url;
   }
 
-  async function apiReq(path, { method = 'GET', body = undefined, token = undefined, apiKey = undefined, timeoutMs = 8000 } = {}) {
+  async function apiReq(path, { method = 'GET', body = undefined, token = undefined, timeoutMs = 8000 } = {}) {
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), timeoutMs);
     const headers = {};
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     if (token) headers['Authorization'] = 'Bearer ' + token;
-    if (apiKey) headers['X-Api-Key'] = apiKey;
     try {
       const r = await fetch(apiBase() + path.replace(/^\//, ''), {
         method,
@@ -1836,12 +1834,13 @@
   async function refreshDcsLive() {
     if (!state.liveMode) return;
     try {
-      const [stats, recent] = await Promise.all([
-        apiReq('api/v1/integrations/dcs/stats', { apiKey: state.dcsApiKey }),
-        apiReq('api/v1/integrations/dcs/check-ins?limit=12', { apiKey: state.dcsApiKey })
+      const tok = state.authToken || await ensureTerminalToken();
+      const [statsRes, recentRes] = await Promise.allSettled([
+        apiReq('api/v1/integrations/dcs/stats'),
+        apiReq('api/v1/integrations/dcs/check-ins?limit=12', { token: tok })
       ]);
-      state.dcsStats = stats;
-      state.dcsRecent = Array.isArray(recent) ? recent : [];
+      if (statsRes.status === 'fulfilled') state.dcsStats = statsRes.value;
+      if (recentRes.status === 'fulfilled') state.dcsRecent = Array.isArray(recentRes.value) ? recentRes.value : [];
     } catch {}
   }
 
@@ -1878,20 +1877,7 @@
         state.reportSummary = sum;
         await refreshDcsLive();
       }
-      if (role === 'admin' || role === 'hotel') {
-        const [quota, bookings] = await Promise.all([
-          apiReq(`api/v1/hotels/${state.hotel.id}/quota?date=${RULES.flight_date}`, { token: state.authToken }),
-          apiReq(`api/v1/hotels/${state.hotel.id}/bookings`, { token: state.authToken })
-        ]);
-        if (quota) {
-          state.hotel.quota_total = quota.total;
-          state.hotel.quota_booked_server = quota.booked;
-        }
-        if (Array.isArray(bookings)) {
-          state.hotelBookingsServer = bookings;
-        }
-      }
-      // Загружаем реальные партнёрские таблицы (data.hotels, data.transfers, dictionaries.storage_cells и др.)
+      // Загружаем операционную сводку по партнёрам и услугам через бэкенд
       try {
         state.ops = await apiReq('api/v1/reports/operations', { token: state.authToken });
       } catch {}
@@ -1903,13 +1889,11 @@
 
   async function bootBackend() {
     try {
-      const d = await apiReq('health', { timeoutMs: 2500 });
+      await apiReq('health', { timeoutMs: 2500 });
       state.liveMode = true;
-      // В Live-режиме убираем зашитые локальные демо-обращения/ячейки, чтобы цифры на 100% совпадали с сервером
       state.cases = [];
       state.journal = [];
       state.lockers.forEach(l => { l.service_id = null; });
-      state.backendHealth = { ok: true, text: `Подключён к серверу · v${d.version || '0.3.0-mvp'} (${d.mode || 'postgresql'})` };
       try {
         const rules = await apiReq('api/v1/rules', { timeoutMs: 2500 });
         if (rules) Object.assign(RULES, rules);
@@ -1918,7 +1902,6 @@
       render();
     } catch {
       state.liveMode = false;
-      state.backendHealth = { ok: false, text: 'Локальный сервер не отвечает — интерфейс работает в автономном демо-режиме' };
       render();
     }
   }
@@ -1932,7 +1915,7 @@
       { id: 'overview', label: 'Обзор' },
       { id: 'flights',  label: 'Рейсы' },
       { id: 'journal',  label: 'Журнал' },
-      { id: 'system',   label: 'Настройки' }
+      { id: 'system',   label: 'Правила ФАП-82' }
     ];
   }
 
@@ -1942,7 +1925,7 @@
       try {
         const d = await apiReq('api/v1/auth/login', { method: 'POST', body: { login: cleanLogin, password: pass } });
         if (d.role !== 'admin' && d.role !== 'airline_staff') {
-          state.loginError = 'Веб-кабинет персонала доступен только администратору SkyCare и сотруднику авиакомпании';
+          state.loginError = 'Доступ в кабинет разрешён только сотруднику авиакомпании и администратору';
           render();
           return;
         }
@@ -1952,13 +1935,13 @@
         state.currentStaff = { ...acc, role: d.role, name: d.display_name || acc.name, partner_id: null };
         state.activeTab = staffTabs(d.role)[0].id;
         state.view = 'staff-app';
-        toast(`Live-вход выполнен: ${state.currentStaff.name}`, 'ok');
+        toast(`Добро пожаловать, ${state.currentStaff.name}`, 'ok');
         render();
         await syncStaffData();
         return;
       } catch (e) {
         if (e.status === 401 || e.status === 400) {
-          state.loginError = e.message || 'Неверный логин или пароль';
+          state.loginError = 'Неверный логин или пароль';
           render();
           return;
         }
@@ -1967,7 +1950,7 @@
     }
     const acc = STAFF_ACCOUNTS.find(a => a.login.toLowerCase() === cleanLogin.toLowerCase());
     if (!acc || pass !== acc.password) {
-      state.loginError = 'Неверный логин или пароль (для демо-профилей пароль: demo)';
+      state.loginError = 'Неверный логин или пароль';
       render();
       return;
     }
@@ -1976,13 +1959,15 @@
     state.currentStaff = acc;
     state.activeTab = staffTabs(acc.role)[0].id;
     state.view = 'staff-app';
-    toast(`Вход выполнен (демо): ${acc.name}`, 'ok');
+    toast(`Добро пожаловать, ${acc.name}`, 'ok');
     render();
   }
 
   function logoutStaff() {
     state.currentStaff = null;
     state.authToken = null;
+    state.loginInput = '';
+    state.passInput = '';
     state.view = 'staff-login';
     state.loginError = null;
     render();
@@ -2001,12 +1986,12 @@
         });
         const c = upsertCaseFromBackend(bc, (raw || '').trim());
         state.activeCaseId = c.id;
-        toast(`Посадочный проверен на сервере (${c.flight_number})`, 'ok');
+        toast(`Посадочный талон проверен (${c.flight_number})`, 'ok');
         render();
         return;
       } catch (e) {
         if (e.status) {
-          state.passengerError = `${e.code}: ${e.message}`;
+          state.passengerError = e.message || 'Не удалось проверить посадочный талон';
           render();
           return;
         }
@@ -2023,7 +2008,7 @@
       c = {
         id: 'CASE-' + String(state.seqCase++).padStart(4, '0'),
         barcode: bp.barcode,
-        passenger: { surname: bp.surname, given_name: bp.given_name, pnr: bp.pnr, seat: bp.seat },
+        passenger: { surname: bp.surname, given_name: bp.given_name, pnr: bp.pnr, seat: bp.seat, phone: bp.phone || null },
         flight_number: fl.flight_number,
         created_at: nowHHMM(),
         services: []
@@ -2097,7 +2082,7 @@
         const tok = c.case_token || state.authToken;
         const updated = await apiReq(`api/v1/cases/${c.id}/services/issue-all`, { method: 'POST', token: tok });
         upsertCaseFromBackend(updated, c.barcode);
-        toast('Положенные услуги оформлены на сервере', 'orange');
+        toast('Положенные услуги оформлены', 'orange');
         render();
         return;
       } catch (e) {
@@ -2128,7 +2113,7 @@
         const tok = c.case_token || state.authToken;
         const updated = await apiReq(`api/v1/cases/${c.id}/services/${srvId}`, { method: 'DELETE', token: tok });
         upsertCaseFromBackend(updated, c.barcode);
-        toast('Услуга отменена на сервере, ресурс возвращён в квоту', 'ok');
+        toast('Услуга отменена, ресурс возвращён в квоту', 'ok');
         render();
         return;
       } catch (e) {
@@ -2168,9 +2153,7 @@
           body: { actual_departure: actualIso, source: 'manual', comment: comment || null }
         });
         upsertFlightFromBackend(updated);
-        state.hotelVerify = null;
-        state.storageVerify = null;
-        toast(`Рейс ${updated.flight_number} обновлён на сервере (задержка ${fmtDur(updated.delay_minutes)})`, 'orange');
+        toast(`Рейс ${updated.flight_number} обновлён (задержка ${fmtDur(updated.delay_minutes)})`, 'orange');
         await syncStaffData();
         return;
       } catch (e) {
@@ -2240,8 +2223,8 @@
         state.selectedFlightId = created.id;
         state.delayTimeDraft = isoToHHMM(created.actual_departure) || isoToHHMM(created.scheduled_departure) || time;
         state.delayNextDayDraft = false;
-        state.importFeedback = { kind: 'ok', text: `Рейс ${created.flight_number} (${created.origin} → ${created.destination}) загружен в PostgreSQL сотрудником ${state.currentStaff.login}.` };
-        toast(`Рейс ${created.flight_number} сохранён в БД`, 'ok');
+        state.importFeedback = { kind: 'ok', text: `Рейс ${created.flight_number} (${created.origin} → ${created.destination}) добавлен в расписание.` };
+        toast(`Рейс ${created.flight_number} добавлен`, 'ok');
         await syncStaffData();
         return;
       } catch (e) {
@@ -2309,7 +2292,7 @@
           });
           importedTotal += res.imported_count || chunk.length;
         }
-        state.importFeedback = { kind: 'ok', text: `Импортировано рейсов в PostgreSQL: ${importedTotal} (сотрудник: ${state.currentStaff.login}). Теперь DCS может передавать посадочные на эти рейсы.` };
+        state.importFeedback = { kind: 'ok', text: `Импортировано рейсов: ${importedTotal}.` };
         toast(`Загружено рейсов: ${importedTotal}`, 'ok');
         await syncStaffData();
         return;
@@ -2333,42 +2316,6 @@
     render();
   }
 
-  async function pullFlightsJsonFromGenerator() {
-    try {
-      const r = await fetch(`${state.emulatorUrl.replace(/\/$/, '')}/dcs/dataset/flights?limit=200`);
-      const data = await r.json();
-      if (!r.ok) throw new Error(data?.error?.message || `HTTP ${r.status}`);
-      state.flightUploadMode = 'import';
-      state.importJsonDraft = JSON.stringify(data.flights || [], null, 2);
-      state.importFeedback = { kind: 'ok', text: `Подгружено ${data.returned} из ${data.total} рейсов из файла flights.json. Нажмите «Загрузить расписание в БД», чтобы залить их от имени сотрудника авиакомпании.` };
-      toast(`Загружен предпросмотр (${data.returned} рейсов)`, 'ok');
-      render();
-    } catch (e) {
-      state.importFeedback = { kind: 'err', text: `Не удалось получить flights.json из эмулятора (${state.emulatorUrl}): ${e.message}. Сначала сгенерируйте датасет в панели эмуляторов или загрузите локальный JSON-файл.` };
-      toast('Сначала сгенерируйте датасет в эмуляторе', 'err');
-      render();
-    }
-  }
-
-  async function pingServer() {
-    let url = (state.backendUrl || '').trim();
-    if (!url.endsWith('/')) url += '/';
-    state.backendUrl = url;
-    state.backendHealth = { ok: true, text: 'Проверка связи с сервером…' };
-    render();
-    try {
-      const d = await apiReq('health/db', { timeoutMs: 3000 });
-      state.liveMode = true;
-      state.backendHealth = { ok: true, text: `Сервер и БД доступны · v${d.version || '0.3.0-mvp'} (${d.mode || 'postgresql'})` };
-      await refreshDcsLive();
-      if (state.authToken) await syncStaffData();
-    } catch {
-      state.liveMode = false;
-      state.backendHealth = { ok: false, text: 'Локальный сервер не отвечает — интерфейс работает в автономном демо-режиме' };
-    }
-    render();
-  }
-
   /* =========================================================
      SCANNER MODAL
      ========================================================= */
@@ -2379,7 +2326,7 @@
 
     if (state.liveMode) await refreshDcsLive();
 
-    // Merge active cases + live PostgreSQL S7 check-ins + sample passes
+    // Merge active cases + live DCS check-ins + sample passes
     const seen = new Set();
     const list = [];
     state.cases.forEach(c => {
@@ -2395,9 +2342,10 @@
     (state.dcsRecent || []).slice(0, 6).forEach(ci => {
       if (ci.barcode && !seen.has(ci.barcode)) {
         seen.add(ci.barcode);
+        const paxName = ci.full_name || [ci.surname, ci.given_name].filter(Boolean).join(' ');
         list.push({
-          label: `${ci.surname} ${ci.given_name} (${ci.citizenship})`,
-          sub: `${ci.flight_number} (${ci.flight_date}) · ${ci.origin} → ${ci.destination} · место ${ci.seat} · из PostgreSQL S7`,
+          label: ci.citizenship ? `${paxName} (${ci.citizenship})` : paxName,
+          sub: `${ci.flight_number} (${ci.flight_date}) · ${ci.origin} → ${ci.destination} · место ${ci.seat}${ci.phone ? ' · ' + ci.phone : ''}`,
           barcode: ci.barcode
         });
       }
@@ -2448,7 +2396,6 @@
               <a href="#faq">Частые вопросы</a>
             </nav>
             <div class="landing-nav-actions">
-              <span class="pill ${state.liveMode ? 'pill-ok' : 'pill-muted'}" style="font-size:11.5px">${state.liveMode ? '● API подключён' : '○ Демо'}</span>
               <button type="button" class="btn btn-sky-outline btn-pill btn-sm" id="btn-go-staff-login">Вход для сотрудников</button>
               <button type="button" class="btn btn-orange btn-pill btn-sm" id="btn-nav-help">Найти решение</button>
             </div>
@@ -2569,7 +2516,7 @@
         <footer class="landing-footer">
           <div class="landing-footer-inner">
             <span>© SkyCare · Сервис поддержки пассажиров при задержке рейса</span>
-            <button type="button" class="btn btn-soft btn-sm" id="btn-footer-staff">Вход для сотрудников и партнёров</button>
+            <button type="button" class="btn btn-soft btn-sm" id="btn-footer-staff">Вход для сотрудников</button>
           </div>
         </footer>
       </div>
@@ -2605,7 +2552,7 @@
       <div class="role-banner ice">
         <div>
           <h1>Личный кабинет пассажира</h1>
-          <p>Вход без пароля — отсканируйте штрихкод посадочного талона или выберите один из тестовых билетов</p>
+          <p>Вход без пароля — отсканируйте или введите штрихкод посадочного талона</p>
         </div>
         <button type="button" class="btn btn-orange btn-pill" id="btn-p-open-camera">${ICO.camera}Сканировать камерой</button>
       </div>
@@ -2629,7 +2576,7 @@
 
         <section class="card soft">
           <div class="card-head">
-            <h2 class="card-title">${state.liveMode ? 'Посадочные из PostgreSQL (S7 DCS)' : 'Тестовые посадочные талоны'}</h2>
+            <h2 class="card-title">${state.liveMode ? 'Зарегистрированные пассажиры' : 'Примеры посадочных талонов'}</h2>
             ${state.liveMode
               ? `<button type="button" class="btn btn-soft btn-sm" id="btn-p-refresh-dcs">Обновить</button>`
               : `<span class="pill pill-ice mono">${RULES.flight_date}</span>`}
@@ -2637,7 +2584,7 @@
           ${(() => {
             if (!state.liveMode) {
               return `
-                <p class="muted" style="margin:0; font-size:13px">Нажмите на любой билет, чтобы посмотреть сценарий работы кабинета пассажира:</p>
+                <p class="muted" style="margin:0; font-size:13px">Нажмите на билет, чтобы проверить положенные услуги:</p>
                 <div class="sample-tickets">
                   ${SAMPLE_PASSES.map(sp => `
                     <button type="button" class="mini-ticket" data-sample-bc="${esc(sp.barcode)}">
@@ -2654,30 +2601,32 @@
                 </div>
               `;
             }
-            const livePasses = (state.dcsRecent || []).filter(r => r.barcode && r.barcode.length >= 40).slice(0, 5);
+            const livePasses = (state.dcsRecent || []).filter(r => r.barcode && r.barcode.length >= 40).slice(0, 6);
             if (!livePasses.length) {
               return `
                 <div class="decision-box info" style="font-size:13px">
-                  В таблице <code>dictionaries.boarding_passes</code> пока нет посадочных со штрихкодом BCBP из эмулятора S7.
-                  Откройте <a href="${esc(state.emulatorUiUrl)}" target="_blank" rel="noopener">эмулятор DCS (порт 8081)</a> и нажмите <strong>«+1 запись»</strong> или <strong>«Запустить поток»</strong>, затем нажмите «Обновить».
+                  Зарегистрированных посадочных талонов пока нет. Введите штрихкод вручную слева или обновите список чуть позже.
                 </div>
               `;
             }
             return `
-              <p class="muted" style="margin:0; font-size:13px">Реальные пассажиры из <code>dictionaries.boarding_passes</code> — нажмите, чтобы проверить права через <code>POST /api/v1/scan</code>:</p>
+              <p class="muted" style="margin:0; font-size:13px">Выберите посадочный талон для быстрой проверки прав на обслуживание:</p>
               <div class="sample-tickets">
-                ${livePasses.map(r => `
+                ${livePasses.map(r => {
+                  const paxName = r.full_name || [r.surname, r.given_name].filter(Boolean).join(' ');
+                  return `
                   <button type="button" class="mini-ticket" data-sample-bc="${esc(r.barcode)}">
                     <div class="mini-ticket-top">
                       <strong class="mono" style="font-size:13px">${esc(r.flight_number)} · ${esc(r.origin)} → ${esc(r.destination)}</strong>
                       <span class="pill pill-sky" style="font-size:10.5px; padding:3px 8px">${esc(r.flight_date)}</span>
                     </div>
                     <div class="mini-ticket-body">
-                      <strong style="font-size:13.5px">${esc(r.surname)} ${esc(r.given_name)} (${esc(r.citizenship)})</strong>
-                      <span class="muted mono" style="font-size:12px">PNR ${esc(r.pnr)} · место ${esc(r.seat)}</span>
+                      <strong style="font-size:13.5px">${esc(paxName)}${r.citizenship ? ` (${esc(r.citizenship)})` : ''}</strong>
+                      <span class="muted mono" style="font-size:12px">PNR ${esc(r.pnr)} · место ${esc(r.seat)}${r.phone ? ' · ' + esc(r.phone) : ''}</span>
                     </div>
                   </button>
-                `).join('')}
+                `;
+                }).join('')}
               </div>
             `;
           })()}
@@ -2700,6 +2649,7 @@
           <div>
             <div style="font-size:12px; opacity:0.75; font-weight:600">ПОСАДОЧНЫЙ ТАЛОН · ОБРАЩЕНИЕ ${esc(c.id)}</div>
             <div style="font-size:21px; font-weight:800; margin-top:2px">${esc(c.passenger.surname)} ${esc(c.passenger.given_name)}</div>
+            ${c.passenger.phone ? `<div class="mono" style="font-size:12.5px; opacity:0.85; margin-top:3px">SMS-уведомления: ${esc(c.passenger.phone)}</div>` : ''}
           </div>
           <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap">
             <span class="pill ${isDelayed ? 'pill-warn' : 'pill-ok'}">${isDelayed ? ICO.clock + 'Задержка ' + fmtDur(f.delay_minutes) : ICO.check + 'По расписанию'}</span>
@@ -2716,7 +2666,7 @@
             <div style="text-align:right"><div class="bp-code">${esc(f.destination)}</div><div class="bp-city">${esc(f.dest_city)}</div></div>
           </div>
           <div class="bp-meta-grid">
-            <div class="bp-meta-item"><span>Плановый вылет</span><strong class="mono">${esc(f.scheduled_time)}</strong></div>
+            <div class="bp-meta-item"><span>Плановый вылет</span><strong class="mono">${f.flight_date ? esc(f.flight_date) + ' · ' : ''}${esc(f.scheduled_time)}</strong></div>
             <div class="bp-meta-item"><span>Фактический вылет</span><strong class="mono">${f.actual_time ? f.actual_time + (f.next_day ? ' (+1д)' : '') : 'По расписанию'}</strong></div>
             <div class="bp-meta-item"><span>Место / Бронь PNR</span><strong class="mono">${esc(c.passenger.seat)} · ${esc(c.passenger.pnr)}</strong></div>
             <div class="bp-meta-item"><span>Расчёт ФАП-82</span><strong>${esc(ent.dayLabel)}</strong></div>
@@ -2795,7 +2745,7 @@
   }
 
   /* =========================================================
-     VIEW 3: STAFF LOGIN PAGE (Workers ONLY — NO passengers)
+     VIEW 3: STAFF LOGIN PAGE (Clean login + password, NO test presets)
      ========================================================= */
   function renderStaffLogin() {
     return `
@@ -2805,11 +2755,11 @@
 
           <div class="staff-side-content">
             <h1>Служебный портал SkyCare</h1>
-            <p>Авторизация сотрудников авиакомпании и администратора платформы согласно архитектуре C4 / C2.</p>
+            <p>Рабочее пространство для сотрудников авиакомпании и администраторов сервиса.</p>
 
             <div class="portal-bullets">
-              <div class="portal-bullet">${ICO.plane}<span>Сотрудник авиакомпании — загрузка рейсов, ввод задержек и журнал</span></div>
-              <div class="portal-bullet">${ICO.shield}<span>Администратор SkyCare — мониторинг PostgreSQL, журнал и настройки ФАП-82</span></div>
+              <div class="portal-bullet">${ICO.plane}<span>Сотрудник авиакомпании — загрузка расписания, управление задержками и журнал рейсов</span></div>
+              <div class="portal-bullet">${ICO.shield}<span>Администратор SkyCare — операционная сводка, журнал операций и правила ФАП-82</span></div>
             </div>
           </div>
 
@@ -2822,37 +2772,20 @@
           <div class="staff-login-card">
             <div>
               <h2>Вход для сотрудников</h2>
-              <p class="muted" style="margin:4px 0 0; font-size:13.5px">Выберите роль для демонстрации или введите логин вручную</p>
+              <p class="muted" style="margin:4px 0 0; font-size:13.5px">Введите учётные данные для доступа в рабочий кабинет</p>
             </div>
 
-            <div class="stack" style="gap:10px">
-              <div style="font-size:11.5px; font-weight:700; text-transform:uppercase; letter-spacing:0.6px; color:var(--muted)">Доступные роли персонала</div>
-              <div class="role-picker-grid">
-                ${STAFF_ACCOUNTS.map(a => `
-                  <button type="button" class="role-card-btn ${state.selectedStaffLogin === a.login ? 'selected' : ''}" data-pick-staff="${a.login}">
-                    <div class="role-card-head">
-                      <span class="role-card-name">${esc(a.name)}</span>
-                      <span class="mono muted" style="font-size:11px">${a.login}</span>
-                    </div>
-                    <span class="role-card-sub">${esc(a.sub)}</span>
-                  </button>
-                `).join('')}
+            <form id="staff-login-form" class="stack" style="gap:14px">
+              <div class="field">
+                <label for="st-login">Логин</label>
+                <input id="st-login" class="input" type="text" value="${esc(state.loginInput)}" placeholder="Введите логин" autocomplete="username" required>
               </div>
-            </div>
-
-            <form id="staff-login-form" class="stack" style="gap:12px">
-              <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px">
-                <div class="field">
-                  <label for="st-login">Логин</label>
-                  <input id="st-login" class="input mono" type="text" value="${esc(state.loginInput)}" required>
-                </div>
-                <div class="field">
-                  <label for="st-pass">Пароль</label>
-                  <input id="st-pass" class="input mono" type="password" value="${esc(state.passInput)}" required>
-                </div>
+              <div class="field">
+                <label for="st-pass">Пароль</label>
+                <input id="st-pass" class="input" type="password" value="${esc(state.passInput)}" placeholder="Введите пароль" autocomplete="current-password" required>
               </div>
               ${state.loginError ? `<div class="decision-box deny" style="padding:11px 14px; font-size:13px">${esc(state.loginError)}</div>` : ''}
-              <button type="submit" class="btn btn-orange btn-block">Войти в рабочий кабинет</button>
+              <button type="submit" class="btn btn-orange btn-block">Войти</button>
             </form>
 
             <div style="text-align:center; padding-top:8px; border-top:1px solid var(--border); font-size:13px; color:var(--muted)">
@@ -2888,7 +2821,6 @@
           </nav>
 
           <div style="display:flex; align-items:center; gap:10px">
-            <span class="pill ${state.liveMode ? 'pill-ok' : 'pill-muted'}" style="font-size:11.5px">${state.liveMode ? '● Live · PostgreSQL' : '○ Демо-режим'}</span>
             <div class="staff-badge">
               <div class="staff-avatar">${u.login.slice(0, 2).toUpperCase()}</div>
               <span>${esc(u.name)}</span>
@@ -2914,14 +2846,20 @@
     const delayed = state.flights.filter(f => f.status === 'delayed').length;
     const ops = state.ops;
     const kpiDelayed = state.reportSummary ? state.reportSummary.flights_delayed : delayed;
-    const kpiCases = (ops ? ops.eligibility_checks_total : 0) + (state.reportSummary ? state.reportSummary.cases_total : state.cases.length);
-    const kpiIssued = (ops ? (ops.services_planned + ops.services_provided) : 0) + (state.reportSummary ? state.reportSummary.services_issued : issued);
-    const kpiRedeemed = (ops ? ops.services_provided : 0) + (state.reportSummary ? state.reportSummary.services_redeemed : redeemed);
+    const kpiCases = (ops ? (ops.scanned_passes_total || 0) : 0) + (state.reportSummary ? state.reportSummary.cases_total : state.cases.length);
+    const kpiIssued = (ops ? ((ops.services_planned || 0) + (ops.services_provided || 0)) : 0) + (state.reportSummary ? state.reportSummary.services_issued : issued);
+    const kpiRedeemed = (ops ? (ops.services_provided || 0) : 0) + (state.reportSummary ? state.reportSummary.services_redeemed : redeemed);
 
     const dbHotels = ops?.hotels || [];
-    const dbHotelBookings = ops?.hotel_bookings || [];
-    const booked = dbHotels.length ? dbHotelBookings.filter(b => b.status !== 'cancelled').length : hotelBooked();
-    const hTotal = dbHotels.length ? Math.max(dbHotels.length * 5, booked) : state.hotel.quota_total;
+    const booked = dbHotels.length
+      ? dbHotels.reduce((a, h) => a + (h.occupied_rooms || 0), 0)
+      : hotelBooked();
+    const hTotal = dbHotels.length
+      ? dbHotels.reduce((a, h) => a + (h.total_rooms || 0), 0)
+      : state.hotel.quota_total;
+    const hFree = dbHotels.length
+      ? dbHotels.reduce((a, h) => a + (h.free_rooms ?? Math.max(0, (h.total_rooms || 0) - (h.occupied_rooms || 0))), 0)
+      : Math.max(0, state.hotel.quota_total - booked);
     const hPct = hTotal ? Math.min(100, Math.round(booked / hTotal * 100)) : 0;
 
     const dbTransfers = ops?.transfers || [];
@@ -2929,7 +2867,7 @@
     const tUsed = dbTransfers.length ? dbTransfers.reduce((a, t) => a + (t.assigned_count || 0), 0) : transferRows().length;
     const tPct = tCap ? Math.min(100, Math.round(tUsed / tCap * 100)) : 0;
 
-    const dbCells = ops?.storage_cells || [];
+    const dbCells = ops?.cells || [];
     const lTotal = dbCells.length ? dbCells.length : state.lockers.length;
     const occLk = dbCells.length ? dbCells.filter(c => c.occupied || c.status !== 'available').length : state.lockers.filter(l => !!l.service_id).length;
     const lPct = lTotal ? Math.round(occLk / lTotal * 100) : 0;
@@ -2938,9 +2876,9 @@
       <div class="role-banner navy">
         <div>
           <h1>Центр управления SkyCare</h1>
-          <p>Операционная картина по PostgreSQL (схемы <code>data</code> и <code>dictionaries</code>): рейсы, обращения и партнёры</p>
+          <p>Операционная сводка по рейсам, пассажирам и оказанию услуг при задержках</p>
         </div>
-        <span class="pill pill-ice mono">Режим: Администратор · ${RULES.version}</span>
+        <button type="button" class="btn-out" id="btn-ov-refresh">Обновить данные</button>
       </div>
 
       <div class="grid-4">
@@ -2954,19 +2892,15 @@
         <section class="card soft">
           <div class="card-head">
             <div>
-              <h2 class="card-title">${ICO.bolt}База данных PostgreSQL (${esc(state.dcsStats.storage_mode)})</h2>
-              <div class="muted" style="font-size:12.5px">Прямая сводка из общей БД команды (<code>data.flights</code>, <code>data.passengers</code>, <code>dictionaries.boarding_passes</code>)</div>
-            </div>
-            <div style="display:flex; gap:8px; flex-wrap:wrap">
-              <button type="button" class="btn btn-sky-outline btn-sm" id="btn-ov-refresh">Обновить из БД</button>
-              <a href="${esc(state.emulatorUiUrl)}" target="_blank" rel="noopener" class="btn btn-navy btn-sm" style="text-decoration:none">Открыть эмуляторы ↗</a>
+              <h2 class="card-title">${ICO.bolt}Сводка по расписанию и регистрациям</h2>
+              <div class="muted" style="font-size:12.5px">Загруженные рейсы и принятые посадочные талоны пассажиров</div>
             </div>
           </div>
           <div class="grid-4">
-            <div class="kpi-card"><div class="kpi-ico">${ICO.plane}</div><div><div class="kpi-val">${state.dcsStats.flights_count}</div><div class="kpi-lbl">Рейсов (data.flights)</div></div></div>
-            <div class="kpi-card"><div class="kpi-ico">${ICO.shield}</div><div><div class="kpi-val">${state.dcsStats.passengers_count}</div><div class="kpi-lbl">Пассажиров (data.passengers)</div></div></div>
-            <div class="kpi-card"><div class="kpi-ico ok">${ICO.check}</div><div><div class="kpi-val">${state.dcsStats.check_ins_count}</div><div class="kpi-lbl">Посадочных (dictionaries)</div></div></div>
-            <div class="kpi-card"><div class="kpi-ico orange">${ICO.clock}</div><div><div class="kpi-val">${state.dcsStats.duplicates_rejected}</div><div class="kpi-lbl">Отбито дублей (409)</div></div></div>
+            <div class="kpi-card"><div class="kpi-ico">${ICO.plane}</div><div><div class="kpi-val">${state.dcsStats.flights_count}</div><div class="kpi-lbl">Рейсов в системе</div></div></div>
+            <div class="kpi-card"><div class="kpi-ico">${ICO.shield}</div><div><div class="kpi-val">${state.dcsStats.passengers_count}</div><div class="kpi-lbl">Пассажиров</div></div></div>
+            <div class="kpi-card"><div class="kpi-ico ok">${ICO.check}</div><div><div class="kpi-val">${state.dcsStats.check_ins_count}</div><div class="kpi-lbl">Посадочных талонов</div></div></div>
+            <div class="kpi-card"><div class="kpi-ico orange">${ICO.clock}</div><div><div class="kpi-val">${state.dcsStats.duplicates_rejected}</div><div class="kpi-lbl">Отклонено дублей</div></div></div>
           </div>
         </section>
       ` : ''}
@@ -2976,13 +2910,13 @@
         <section class="card">
           <div class="card-head">
             <h2 class="card-title">${ICO.bed}${dbHotels.length ? `Отели (${dbHotels.length})` : `Отель «${esc(state.hotel.name)}»`}</h2>
-            <span class="pill pill-ice mono">${dbHotels.length ? 'data.hotels' : state.hotel.id}</span>
+            <span class="pill pill-ice mono">${booked} / ${hTotal}</span>
           </div>
           <div style="display:flex; justify-content:space-between; font-size:13.5px">
-            <span class="muted">Активных броней</span><strong>${booked}</strong>
+            <span class="muted">Занято номеров</span><strong>${booked} (своб. ${hFree})</strong>
           </div>
           <div class="progress"><div class="progress-bar ${hPct >= 90 ? 'orange' : ''}" style="width:${hPct}%"></div></div>
-          <div class="muted" style="font-size:12.5px">${dbHotels.length ? dbHotels.map(h => esc(h.name)).join(' · ') : `Свободно номеров: ${Math.max(0, state.hotel.quota_total - booked)}`}</div>
+          <div class="muted" style="font-size:12.5px">${dbHotels.length ? dbHotels.map(h => esc(h.name)).join(' · ') : `Свободно номеров: ${hFree}`}</div>
         </section>
 
         <section class="card">
@@ -3036,12 +2970,12 @@
           <h2 class="card-title">Последние операции</h2>
           <div class="stack" style="gap:10px">
             ${state.journal.length === 0
-              ? '<div class="muted" style="font-size:13px; padding:12px 0">Операций с момента запуска сервера пока не было.</div>'
+              ? '<div class="muted" style="font-size:13px; padding:12px 0">Операций пока не зафиксировано.</div>'
               : state.journal.slice(0, 5).map(j => `
               <div class="row-card">
                 <div>
                   <div style="font-size:13px; font-weight:700">${esc(j.details)}</div>
-                  <div class="muted mono" style="font-size:11.5px">${esc(j.event)} · ${esc(j.actor)}</div>
+                  <div class="muted" style="font-size:11.5px">${esc(eventLabel(j.event))} · ${esc(j.actor)}</div>
                 </div>
                 <span class="mono muted" style="font-size:12px">${esc(j.time)}</span>
               </div>
@@ -3056,21 +2990,21 @@
   function renderAirlineCabinet() {
     const isAirline = state.currentStaff?.role === 'airline_staff';
     const f = getFlightId(state.selectedFlightId);
-    const diff = calcDelay(f.scheduled_time, state.delayTimeDraft, state.delayNextDayDraft);
+    const diff = f ? calcDelay(f.scheduled_time, state.delayTimeDraft, state.delayNextDayDraft) : null;
     const valid = diff !== null && diff >= 0;
-    const fCases = state.cases.filter(c => c.flight_number === f.flight_number);
+    const fCases = f ? state.cases.filter(c => c.flight_number === f.flight_number) : [];
     const delayedCount = state.flights.filter(x => x.status === 'delayed').length;
 
     const uploadCard = isAirline ? `
       <section class="card" style="margin-bottom:18px">
         <div class="card-head">
           <div>
-            <h2 class="card-title">${ICO.plane}Загрузка данных о рейсах в SkyCare</h2>
-            <div class="muted" style="font-size:12.5px">Только сотрудник авиакомпании (<code>airline_staff</code>) имеет право добавлять рейсы и импортировать расписание в БД</div>
+            <h2 class="card-title">${ICO.plane}Загрузка расписания рейсов</h2>
+            <div class="muted" style="font-size:12.5px">Добавление нового рейса вручную или массовый импорт расписания из файла JSON</div>
           </div>
           <div class="filter-tabs">
             <button type="button" class="filter-tab ${state.flightUploadMode === 'single' ? 'active' : ''}" data-upload-mode="single">+ Один рейс</button>
-            <button type="button" class="filter-tab ${state.flightUploadMode === 'import' ? 'active' : ''}" data-upload-mode="import">Импорт расписания (JSON)</button>
+            <button type="button" class="filter-tab ${state.flightUploadMode === 'import' ? 'active' : ''}" data-upload-mode="import">Импорт JSON</button>
           </div>
         </div>
 
@@ -3081,7 +3015,7 @@
               <input id="nf-num" class="input mono" type="text" value="${esc(state.newFlightNumber)}" placeholder="S71042">
             </div>
             <div class="field">
-              <label for="nf-car">А/к (IATA)</label>
+              <label for="nf-car">Авиакомпания</label>
               <input id="nf-car" class="input mono" type="text" value="${esc(state.newFlightCarrier)}" placeholder="S7" maxlength="3">
             </div>
             <div class="field">
@@ -3097,25 +3031,23 @@
               <input id="nf-date" class="input mono" type="date" value="${esc(state.newFlightDate)}">
             </div>
             <div class="field">
-              <label for="nf-time">Время (UTC)</label>
+              <label for="nf-time">Время</label>
               <input id="nf-time" class="input mono" type="time" value="${esc(state.newFlightTime)}">
             </div>
           </div>
           <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-top:12px">
-            <button type="button" class="btn btn-orange" id="btn-create-flight">Загрузить рейс в БД</button>
-            <span class="muted" style="font-size:12.5px">POST <code>/api/v1/flights</code> · авторизация <code>airline_staff</code></span>
+            <button type="button" class="btn btn-orange" id="btn-create-flight">Добавить рейс</button>
           </div>
         ` : `
           <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:10px">
-            <label class="btn btn-outline" style="cursor:pointer; margin:0">
+            <label class="btn btn-soft" style="cursor:pointer; margin:0">
               Выбрать файл flights.json
               <input id="nf-file" type="file" accept=".json,application/json" style="display:none">
             </label>
-            <button type="button" class="btn btn-outline" id="btn-pull-gen-flights">Подтянуть из генератора (порт 8081)</button>
-            <button type="button" class="btn btn-orange" id="btn-import-flights">Загрузить расписание в БД</button>
+            <button type="button" class="btn btn-orange" id="btn-import-flights">Импортировать расписание</button>
           </div>
           <div class="field">
-            <label for="nf-json">JSON-массив рейсов (<code>[{"flight_number","carrier","origin","destination","scheduled_departure"}, ...]</code>)</label>
+            <label for="nf-json">Содержимое расписания (JSON)</label>
             <textarea id="nf-json" class="input mono" rows="5" placeholder='[{"carrier":"S7","flight_number":"S71042","origin":"DME","destination":"OVB","scheduled_departure":"2026-12-16T11:30:00"}]' style="font-size:12px; resize:vertical">${esc(state.importJsonDraft)}</textarea>
           </div>
         `}
@@ -3127,26 +3059,25 @@
         ` : ''}
       </section>
     ` : `
-      <div class="decision-box" style="background:var(--ice); border:1px solid var(--border); color:var(--navy); padding:13px 16px; margin-bottom:16px; font-size:13.5px">
-        <strong>Режим просмотра (${esc(state.currentStaff?.role || 'readonly')}):</strong>
-        по архитектуре SkyCare (C4/C2) загружать расписание рейсов и изменять фактическое время вылета может <strong>исключительно сотрудник авиакомпании</strong> (вход под логином <code>airline</code>).
+      <div class="decision-box info" style="padding:13px 16px; margin-bottom:16px; font-size:13.5px">
+        <strong>Режим просмотра:</strong> загрузка расписания рейсов и изменение времени вылета доступны только сотруднику авиакомпании.
       </div>
     `;
 
     return `
       <div class="role-banner navy">
         <div>
-          <h1>${isAirline ? 'Кабинет сотрудника авиакомпании' : 'Табло рейсов (просмотр)'}</h1>
-          <p>${isAirline ? 'Загрузка расписания рейсов, ввод фактического времени вылета и автоматический пересчёт прав пассажиров по ФАП-82' : 'Просмотр актуальных рейсов и задержек из PostgreSQL (изменения доступны только роли airline_staff)'}</p>
+          <h1>${isAirline ? 'Кабинет сотрудника авиакомпании' : 'Табло рейсов'}</h1>
+          <p>${isAirline ? 'Загрузка расписания, фиксация задержек и автоматический пересчёт прав пассажиров по ФАП-82' : 'Актуальное расписание рейсов и статус задержек'}</p>
         </div>
         <span class="pill pill-ice">Задержано рейсов: ${delayedCount} из ${state.flights.length}</span>
       </div>
 
       ${isAirline ? `
         <div class="guide-strip">
-          <div class="guide-step"><span class="guide-num">1</span><div><strong>Загрузите рейсы в систему</strong><span>Добавьте рейс вручную или импортируйте JSON-расписание — только после этого DCS привяжет посадочные</span></div></div>
-          <div class="guide-step"><span class="guide-num">2</span><div><strong>Выберите рейс на табло</strong><span>Кликните по рейсу слева, чтобы ввести задержку вылета</span></div></div>
-          <div class="guide-step"><span class="guide-num">3</span><div><strong>Примените изменения</strong><span>Система пересчитает права пассажиров по ФАП-82 (8 ч днём / 6 ч ночью)</span></div></div>
+          <div class="guide-step"><span class="guide-num">1</span><div><strong>Загрузите рейсы</strong><span>Добавьте рейс вручную или импортируйте расписание из JSON</span></div></div>
+          <div class="guide-step"><span class="guide-num">2</span><div><strong>Выберите рейс на табло</strong><span>Нажмите на рейс слева, чтобы указать новое время вылета</span></div></div>
+          <div class="guide-step"><span class="guide-num">3</span><div><strong>Примените изменения</strong><span>Права пассажиров на услуги пересчитаются автоматически</span></div></div>
         </div>
       ` : ''}
 
@@ -3156,19 +3087,30 @@
         <!-- LEFT: Departure Board -->
         <section class="card">
           <div class="card-head">
-            <h2 class="card-title">${ICO.plane}Табло вылетов (${state.flights.length})</h2>
-            <input id="f-search" type="text" class="input" value="${esc(state.flightSearch || '')}" placeholder="Поиск: S71001, SU1234, DME…" style="max-width:210px; padding:7px 11px; font-size:13px">
+            <h2 class="card-title">${ICO.plane}Табло вылетов · ближайшие 12 ч (${state.flights.length})</h2>
+            <input id="f-search" type="text" class="input" value="${esc(state.flightSearch || '')}" placeholder="Поиск рейса или города…" style="max-width:210px; padding:7px 11px; font-size:13px">
+          </div>
+          <div class="filter-tabs" style="align-self:flex-start">
+            <button type="button" class="filter-tab ${state.flightStatusFilter === 'all' ? 'active' : ''}" data-fstatus="all">Все</button>
+            <button type="button" class="filter-tab ${state.flightStatusFilter === 'delayed' ? 'active' : ''}" data-fstatus="delayed">Задержанные (${delayedCount})</button>
+            <button type="button" class="filter-tab ${state.flightStatusFilter === 'scheduled' ? 'active' : ''}" data-fstatus="scheduled">По расписанию</button>
           </div>
           <div class="stack" style="gap:10px; max-height:560px; overflow:auto">
             ${(() => {
               const q = (state.flightSearch || '').trim().toUpperCase();
-              const filtered = q
-                ? state.flights.filter(fl => fl.flight_number.toUpperCase().includes(q) || fl.origin.toUpperCase().includes(q) || fl.destination.toUpperCase().includes(q))
-                : state.flights;
+              const filtered = state.flights.filter(fl => {
+                if (state.flightStatusFilter === 'delayed' && !(fl.delay_minutes > 0)) return false;
+                if (state.flightStatusFilter === 'scheduled' && fl.delay_minutes > 0) return false;
+                if (!q) return true;
+                return fl.flight_number.toUpperCase().includes(q) || fl.origin.toUpperCase().includes(q) || fl.destination.toUpperCase().includes(q);
+              });
+              if (!filtered.length) {
+                return '<div class="muted" style="font-size:13px; padding:16px 4px">Подходящих рейсов не найдено.</div>';
+              }
               return filtered.slice(0, 30).map(fl => {
                 const cnt = fl.cases_count || state.cases.filter(c => c.flight_number === fl.flight_number).length;
                 return `
-                  <button type="button" class="row-card clickable ${fl.id === f.id ? 'selected' : ''}" data-flight="${fl.id}">
+                  <button type="button" class="row-card clickable ${f && fl.id === f.id ? 'selected' : ''}" data-flight="${fl.id}">
                     <div>
                       <div style="display:flex; align-items:center; gap:8px">
                         <strong class="mono" style="font-size:15px">${esc(fl.flight_number)}</strong>
@@ -3189,11 +3131,12 @@
 
         <!-- RIGHT: Delay Editor & Impact Matrix -->
         <div class="stack">
+          ${f ? `
           <section class="card">
             <div class="card-head">
               <div>
                 <h2 class="card-title">${isAirline ? 'Управление рейсом' : 'Сведения о рейсе'} ${esc(f.flight_number)}</h2>
-                <div class="muted" style="font-size:12.5px">${esc(f.origin_city)} → ${esc(f.dest_city)} · план ${f.scheduled_time}</div>
+                <div class="muted" style="font-size:12.5px">${esc(f.origin_city)} → ${esc(f.dest_city)} · ${esc(f.flight_date || '')} · план ${f.scheduled_time}</div>
               </div>
               <span class="pill pill-ice">${isNight(f.scheduled_time) ? 'Ночной порог 6 ч' : 'Дневной порог 8 ч'}</span>
             </div>
@@ -3224,7 +3167,7 @@
                   <span>Статус вылета</span>
                   <strong class="mono">${f.delay_minutes > 0 ? `Задержка ${fmtDur(f.delay_minutes)} (факт ${f.actual_time || '—'})` : 'По расписанию'}</strong>
                 </div>
-                <div class="muted" style="font-size:13px">Изменение задержки и загрузка рейсов доступны только в кабинете сотрудника авиакомпании (<code>airline</code>).</div>
+                <div class="muted" style="font-size:13px">Изменение задержки и загрузка расписания доступны сотруднику авиакомпании.</div>
               </div>
             `}
           </section>
@@ -3243,6 +3186,12 @@
               </div>
             `).join('')}
           </section>
+          ` : `
+          <section class="card soft">
+            <h2 class="card-title">Нет ближайших рейсов</h2>
+            <div class="muted" style="font-size:13.5px">В ближайшие 12 часов рейсов пока не загружено. Загрузите расписание выше.</div>
+          </section>
+          `}
         </div>
       </div>
     `;
@@ -3307,15 +3256,17 @@
           <table class="table">
             <thead><tr><th>Время</th><th>Событие</th><th>Рейс</th><th>Инициатор</th><th>Описание</th></tr></thead>
             <tbody>
-              ${rows.map(j => {
+              ${rows.length === 0
+                ? '<tr><td colspan="5" class="muted" style="text-align:center; padding:24px">Записей по выбранному фильтру пока нет.</td></tr>'
+                : rows.map(j => {
                 const cls = j.event.includes('DENY') || j.event.includes('CANCELLED') ? 'pill-deny'
                   : j.event.includes('ALLOW') || j.event.includes('ISSUED') || j.event.includes('REDEEMED') || j.event.includes('COMPLETED') ? 'pill-ok' : 'pill-sky';
                 return `
                   <tr>
                     <td class="mono muted">${esc(j.time)}</td>
-                    <td><span class="pill ${cls} mono" style="font-size:11px">${esc(j.event)}</span></td>
+                    <td><span class="pill ${cls}" style="font-size:11.5px">${esc(eventLabel(j.event))}</span></td>
                     <td class="mono">${esc(j.flight || '—')}</td>
-                    <td class="mono">${esc(j.actor)}</td>
+                    <td>${esc(j.actor)}</td>
                     <td>${esc(j.details)}</td>
                   </tr>
                 `;
@@ -3327,42 +3278,47 @@
     `;
   }
 
-  /* ----- SYSTEM TAB (Admin) ----- */
+  /* ----- RULES TAB (Admin) ----- */
   function renderSystemTab() {
     return `
       <div class="role-banner ice">
         <div>
-          <h1>Настройки системы и API</h1>
-          <p>Правила ФАП-82 п. 99 и проверка подключения к Spring Boot бэкенду SkyCare</p>
+          <h1>Правила обслуживания пассажиров</h1>
+          <p>Действующие пороги предоставления услуг при задержке рейса по ФАП-82 п. 99</p>
         </div>
       </div>
 
       <div class="grid-2-eq">
         <section class="card">
-          <h2 class="card-title">${ICO.shield}Пороги ФАП-82 (${RULES.version})</h2>
+          <h2 class="card-title">${ICO.shield}Пороги ФАП-82 п. 99</h2>
           <div class="table-wrap">
             <table class="table">
               <thead><tr><th>Услуга</th><th>День (06:00–22:00)</th><th>Ночь (22:00–06:00)</th></tr></thead>
               <tbody>
                 <tr><td><strong>Гостиница</strong></td><td class="mono">&gt; 8 ч (480 мин)</td><td class="mono">&gt; 6 ч (360 мин)</td></tr>
-                <tr><td><strong>Трансфер</strong></td><td class="mono">&gt; 8 ч (с отелем)</td><td class="mono">&gt; 6 ч (с отелем)</td></tr>
+                <tr><td><strong>Трансфер до отеля</strong></td><td class="mono">&gt; 8 ч (с отелем)</td><td class="mono">&gt; 6 ч (с отелем)</td></tr>
                 <tr><td><strong>Хранение багажа</strong></td><td class="mono">&gt; 2 ч (120 мин)</td><td class="mono">&gt; 2 ч (120 мин)</td></tr>
               </tbody>
             </table>
           </div>
         </section>
 
-        <section class="card">
-          <h2 class="card-title">Подключение к бэкенду</h2>
-          <div class="field">
-            <label for="sys-url">Базовый адрес сервера</label>
-            <input id="sys-url" class="input mono" type="text" value="${esc(state.backendUrl)}">
+        <section class="card soft">
+          <h2 class="card-title">${ICO.clock}Порядок расчёта прав</h2>
+          <div class="stack" style="gap:10px; font-size:13.5px">
+            <div class="row-card" style="background:var(--white)">
+              <span>Ночной интервал вылета</span>
+              <strong class="mono">${String(RULES.night_start_hour).padStart(2, '0')}:00 — ${String(RULES.night_end_hour).padStart(2, '0')}:00</strong>
+            </div>
+            <div class="row-card" style="background:var(--white)">
+              <span>Сокращение задержки</span>
+              <strong>Автоматическая отмена неоказанных услуг</strong>
+            </div>
+            <div class="row-card" style="background:var(--white)">
+              <span>Доступ пассажира</span>
+              <strong>По штрихкоду посадочного талона</strong>
+            </div>
           </div>
-          <div style="display:flex; gap:10px; flex-wrap:wrap">
-            <button type="button" class="btn btn-navy btn-sm" id="btn-sys-ping">Проверить /health</button>
-            <button type="button" class="btn btn-sky-outline btn-sm" id="btn-sys-reset">Сбросить демо-данные</button>
-          </div>
-          ${state.backendHealth ? `<div class="decision-box ${state.backendHealth.ok ? 'allow' : 'info'}" style="padding:12px 14px; font-size:13px">${esc(state.backendHealth.text)}</div>` : ''}
         </section>
       </div>
     `;
@@ -3407,7 +3363,7 @@
     app.querySelector('#btn-p-check')?.addEventListener('click', () => scanPassengerPass(state.passengerInput));
     app.querySelector('#btn-p-open-camera')?.addEventListener('click', () => openScanner('passenger', 'Сканирование посадочного талона'));
     app.querySelector('#btn-p-cam-2')?.addEventListener('click', () => openScanner('passenger', 'Сканирование посадочного талона'));
-    app.querySelector('#btn-p-refresh-dcs')?.addEventListener('click', async () => { await refreshDcsLive(); render(); toast('Список обновлён из БД', 'ok'); });
+    app.querySelector('#btn-p-refresh-dcs')?.addEventListener('click', async () => { await refreshDcsLive(); render(); toast('Список обновлён', 'ok'); });
     app.querySelectorAll('[data-sample-bc]').forEach(b => b.addEventListener('click', () => scanPassengerPass(b.dataset.sampleBc)));
 
     app.querySelector('#btn-p-another')?.addEventListener('click', () => { state.activeCaseId = null; state.passengerInput = ''; state.passengerError = null; render(); });
@@ -3430,14 +3386,6 @@
     app.querySelector('#btn-auth-back')?.addEventListener('click', () => { state.view = 'landing'; render(); });
     app.querySelector('#link-to-passenger')?.addEventListener('click', e => { e.preventDefault(); state.view = 'passenger'; render(); });
 
-    app.querySelectorAll('[data-pick-staff]').forEach(b => b.addEventListener('click', () => {
-      state.selectedStaffLogin = b.dataset.pickStaff;
-      state.loginInput = b.dataset.pickStaff;
-      state.passInput = 'demo';
-      state.loginError = null;
-      render();
-    }));
-
     app.querySelector('#st-login')?.addEventListener('input', e => { state.loginInput = e.target.value; });
     app.querySelector('#st-pass')?.addEventListener('input', e => { state.passInput = e.target.value; });
     app.querySelector('#staff-login-form')?.addEventListener('submit', e => {
@@ -3449,12 +3397,16 @@
   function bindStaffApp(app) {
     app.querySelectorAll('[data-tab]').forEach(b => b.addEventListener('click', () => { state.activeTab = b.dataset.tab; render(); if (state.liveMode) syncStaffData(); }));
     app.querySelector('#btn-staff-logout')?.addEventListener('click', logoutStaff);
-    app.querySelector('#btn-ov-refresh')?.addEventListener('click', async () => { await syncStaffData(); toast('Данные обновлены из PostgreSQL', 'ok'); });
+    app.querySelector('#btn-ov-refresh')?.addEventListener('click', async () => { await syncStaffData(); toast('Данные обновлены', 'ok'); });
 
     // Airline Flights (Upload + Delays)
     app.querySelectorAll('[data-upload-mode]').forEach(b => b.addEventListener('click', () => {
       state.flightUploadMode = b.dataset.uploadMode;
       state.importFeedback = null;
+      render();
+    }));
+    app.querySelectorAll('[data-fstatus]').forEach(b => b.addEventListener('click', () => {
+      state.flightStatusFilter = b.dataset.fstatus;
       render();
     }));
     app.querySelector('#nf-num')?.addEventListener('input', e => { state.newFlightNumber = e.target.value; });
@@ -3469,10 +3421,9 @@
       const file = e.target.files?.[0];
       if (!file) return;
       state.importJsonDraft = await file.text();
-      state.importFeedback = { kind: 'ok', text: `Файл ${file.name} прочитан. Нажмите «Загрузить расписание в БД».` };
+      state.importFeedback = { kind: 'ok', text: `Файл ${file.name} прочитан. Нажмите «Импортировать расписание».` };
       render();
     });
-    app.querySelector('#btn-pull-gen-flights')?.addEventListener('click', pullFlightsJsonFromGenerator);
     app.querySelector('#btn-import-flights')?.addEventListener('click', () => importAirlineFlights(state.importJsonDraft));
 
     app.querySelector('#f-search')?.addEventListener('input', e => {
@@ -3492,6 +3443,7 @@
 
     const refreshImpact = () => {
       const fl = getFlightId(state.selectedFlightId);
+      if (!fl) return;
       const diff = calcDelay(fl.scheduled_time, state.delayTimeDraft, state.delayNextDayDraft);
       const valid = diff !== null && diff >= 0;
       const box = app.querySelector('#delay-impact-box');
@@ -3507,19 +3459,6 @@
     // Journal
     app.querySelectorAll('[data-jcat]').forEach(b => b.addEventListener('click', () => { state.journalCatFilter = b.dataset.jcat; render(); }));
     app.querySelector('#j-flight')?.addEventListener('change', e => { state.journalFlightFilter = e.target.value; render(); });
-
-    // System
-    app.querySelector('#sys-url')?.addEventListener('input', e => { state.backendUrl = e.target.value; });
-    app.querySelector('#btn-sys-ping')?.addEventListener('click', pingServer);
-    app.querySelector('#btn-sys-reset')?.addEventListener('click', () => {
-      const u = state.currentStaff;
-      state = createInitialState();
-      state.view = 'staff-app';
-      state.currentStaff = u;
-      state.activeTab = 'system';
-      toast('Демо-данные сброшены', 'ok');
-      render();
-    });
   }
 
   // Modal global bindings

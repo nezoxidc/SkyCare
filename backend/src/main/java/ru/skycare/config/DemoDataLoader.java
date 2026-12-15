@@ -64,17 +64,24 @@ public class DemoDataLoader implements CommandLineRunner {
             night.applyDelay(d.plusDays(1).atTime(5, 0), DelaySource.MANUAL);
             flights.save(night);
 
-            dcs.register(new DcsPassenger("SU1234", d, "IVANOV", "IVAN", "ABC1234", "12A", true, DcsProvider.ASTRA_DCS));
-            dcs.register(new DcsPassenger("SU1234", d, "PETROV", "OLEG", "PTR2222", "13B", true, DcsProvider.ASTRA_DCS));
-            dcs.register(new DcsPassenger("SU1234", d, "PETROVA", "ANNA", "PET1234", "14C", true, DcsProvider.ASTRA_DCS));
-            dcs.register(new DcsPassenger("SU1500", d, "SIDOROV", "PETR", "QWE1111", "10A", true, DcsProvider.LEONARDO));
-            dcs.register(new DcsPassenger("SU1500", d, "SOKOLOV", "DMITRY", "LED1500", "4A", true, DcsProvider.LEONARDO));
-            dcs.register(new DcsPassenger("SU2100", d, "NIGHT", "MAN", "NGT0001", "1A", true, DcsProvider.ASTRA_DCS));
-            dcs.register(new DcsPassenger("SU2100", d, "MOROZOVA", "DARIA", "KGD2100", "7C", true, DcsProvider.ASTRA_DCS));
+            dcs.register(new DcsPassenger("SU1234", d, "IVANOV", "IVAN", "ABC1234", "12A", true, DcsProvider.ASTRA_DCS, "+79161000001"));
+            dcs.register(new DcsPassenger("SU1234", d, "PETROV", "OLEG", "PTR2222", "13B", true, DcsProvider.ASTRA_DCS, "+79161000002"));
+            dcs.register(new DcsPassenger("SU1234", d, "PETROVA", "ANNA", "PET1234", "14C", true, DcsProvider.ASTRA_DCS, "+79161000003"));
+            dcs.register(new DcsPassenger("SU1500", d, "SIDOROV", "PETR", "QWE1111", "10A", true, DcsProvider.LEONARDO, "+79161000004"));
+            dcs.register(new DcsPassenger("SU1500", d, "SOKOLOV", "DMITRY", "LED1500", "4A", true, DcsProvider.LEONARDO, "+79161000005"));
+            dcs.register(new DcsPassenger("SU2100", d, "NIGHT", "MAN", "NGT0001", "1A", true, DcsProvider.ASTRA_DCS, "+79161000006"));
+            dcs.register(new DcsPassenger("SU2100", d, "MOROZOVA", "DARIA", "KGD2100", "7C", true, DcsProvider.ASTRA_DCS, "+79161000007"));
         }
 
         hotels.save(new Hotel("HT-01", "Аэро Плаза", "Шоссейная ул., 2", 1.2, "+7 812 000-00-00"));
         quotas.updateTotal("HT-01", d, 5);
+        LocalDate today = LocalDate.now();
+        for (int offset = -1; offset <= 30; offset++) {
+            LocalDate day = today.plusDays(offset);
+            if (!day.equals(d)) {
+                quotas.updateTotal("HT-01", day, 50);
+            }
+        }
 
         // Роли персонала в приложении (по схемам C4/C2): только сотрудник авиакомпании и администратор (+ служебные terminal / s7dcs).
         // Пароль у всех демо-пользователей: demo

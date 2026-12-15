@@ -18,20 +18,20 @@ from pydantic import BaseModel, Field
 
 from app.store import DomainError
 
-router = APIRouter(prefix="/api/dcs", tags=["4. Поставщик данных DCS (S7)"])
+router = APIRouter(prefix="/api/dcs", tags=["Поставщик данных DCS (S7)"])
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 GEN_DIR = BASE_DIR / "generated"
 DEFAULT_BACKEND_URL = os.getenv("SKYCARE_BACKEND_URL", "http://127.0.0.1:8080").rstrip("/")
 DEFAULT_API_KEY = os.getenv("SKYCARE_DCS_API_KEY", "skycare-dcs-demo-key")
-FRONTEND_PORT = os.getenv("FRONTEND_PORT", "8082").strip()
 
 
 class GenerateDatasetRequest(BaseModel):
     passengers: int = Field(default=100_000, ge=100, le=200_000)
     days: int = Field(default=90, ge=2, le=180)
     flights_per_day: int = Field(default=100, ge=1, le=300)
-    checkins_days: int = Field(default=2, ge=1, le=5)
+    checkins_window_hours: int = Field(default=12, ge=1, le=24)
+    checkins_days: int = Field(default=1, ge=1, le=5)
     pax_per_flight: int = Field(default=200, ge=1, le=300)
     seed: int | None = None
 
@@ -88,7 +88,7 @@ class DcsStreamState:
                 raise DomainError(
                     404,
                     "DATASET_NOT_GENERATED",
-                    "Датасет S7 ещё не сгенерирован. Нажмите «Сгенерировать датасет» или вызовите POST /api/dcs/dataset/generate",
+                    "Датасет ещё не сгенерирован. Нажмите «Сгенерировать датасет».",
                 )
             self._check_ins_cache = json.loads(p.read_text(encoding="utf-8"))
         return self._check_ins_cache
@@ -117,7 +117,6 @@ class DcsStreamState:
             "last_sent_at": self.last_sent_at,
             "last_response": self.last_response,
             "dataset": self.metadata(),
-            "frontend_port": FRONTEND_PORT,
         }
 
 
@@ -175,7 +174,7 @@ def dcs_status() -> dict[str, Any]:
     return dcs_state.snapshot()
 
 
-@router.get("/backend-snapshot", summary="Живая сводка из PostgreSQL SkyCare Backend (статистика + последние регистрации)")
+@router.get("/backend-snapshot", summary="Живая сводка через HTTP API SkyCare Backend (статистика + последние регистрации)")
 async def backend_snapshot(
     target_url: str | None = None,
     api_key: str | None = None,
@@ -195,7 +194,7 @@ async def backend_snapshot(
         return {"connected": False, "target_url": base, "error": str(exc), "stats": None, "recent": []}
 
 
-@router.post("/dataset/generate", summary="Сгенерировать реалистичный датасет S7 (100к пассажиров, 9к рейсов, 40к регистраций)")
+@router.post("/dataset/generate", summary="Сгенерировать реалистичный датасет S7 (100к пассажиров, 9к рейсов, ~38к регистраций)")
 async def generate_dataset(req: GenerateDatasetRequest) -> dict[str, Any]:
     from scripts.generate_s7_dataset import generate_all
 
@@ -209,6 +208,7 @@ async def generate_dataset(req: GenerateDatasetRequest) -> dict[str, Any]:
         req.checkins_days,
         req.pax_per_flight,
         actual_seed,
+        req.checkins_window_hours,
     )
     dcs_state.invalidate_cache()
     return {"status": "generated", "seed": actual_seed, "dataset": meta}
@@ -242,7 +242,7 @@ async def push_flights(req: PushFlightsRequest) -> dict[str, Any]:
         raise DomainError(
             403,
             "AIRLINE_STAFF_REQUIRED",
-            "По архитектуре SkyCare (C4/C2) загружать рейсы может исключительно сотрудник авиакомпании (роль airline_staff). Используйте кабинет авиакомпании на http://localhost:8082/ или передайте airline_token.",
+            "Загружать расписание рейсов может исключительно сотрудник авиакомпании. Используйте кабинет сотрудника авиакомпании или передайте airline_token.",
         )
     p = GEN_DIR / "flights.json"
     if not p.exists():

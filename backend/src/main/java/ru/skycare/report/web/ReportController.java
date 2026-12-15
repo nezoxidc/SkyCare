@@ -32,7 +32,7 @@ public class ReportController {
     @Operation(summary = "Операционная сводка партнёров из PostgreSQL",
             description = "Возвращает реальные отели, брони, трансферы, ячейки хранения и статистику услуг из схем data и dictionaries.")
     public OperationsSnapshot operations(@RequestHeader(value = "Authorization", required = false) String header) {
-        access.require(header, Role.AIRLINE_STAFF, Role.HOTEL, Role.DRIVER, Role.STORAGE);
+        access.require(header, Role.AIRLINE_STAFF);
         return reports.operations();
     }
 }
