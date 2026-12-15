@@ -76,13 +76,11 @@ public class DemoDataLoader implements CommandLineRunner {
         hotels.save(new Hotel("HT-01", "Аэро Плаза", "Шоссейная ул., 2", 1.2, "+7 812 000-00-00"));
         quotas.updateTotal("HT-01", d, 5);
 
-        // пароль у всех демо-пользователей: demo
-        users.save(new User("U-1", "terminal", "demo", Role.PASSENGER_TERMINAL, "Терминал T1", null));
-        users.save(new User("U-2", "airline", "demo", Role.AIRLINE_STAFF, "Наземная служба SU", null));
-        users.save(new User("U-3", "hotel", "demo", Role.HOTEL, "Ресепшн «Аэро Плаза»", "HT-01"));
-        users.save(new User("U-4", "driver", "demo", Role.DRIVER, "Водитель трансфера", "TR-01"));
-        users.save(new User("U-5", "storage", "demo", Role.STORAGE, "Камера хранения", "ST-01"));
-        users.save(new User("U-6", "admin", "demo", Role.ADMIN, "Администратор", null));
+        // Роли персонала в приложении (по схемам C4/C2): только сотрудник авиакомпании и администратор (+ служебные terminal / s7dcs).
+        // Пароль у всех демо-пользователей: demo
+        users.save(new User("U-1", "terminal", "demo", Role.PASSENGER_TERMINAL, "Терминал самообслуживания T1", null));
+        users.save(new User("U-2", "airline", "demo", Role.AIRLINE_STAFF, "Сотрудник авиакомпании", null));
+        users.save(new User("U-6", "admin", "demo", Role.ADMIN, "Администратор SkyCare", null));
         users.save(new User("U-7", "s7dcs", "demo", Role.DCS_PROVIDER, "Поставщик данных S7 DCS", "S7-DCS"));
     }
 }

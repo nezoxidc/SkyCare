@@ -25,7 +25,7 @@ SkyCare/
 | :--- | :--- | :---: | :--- |
 | **Backend** ([`backend/`](backend/README.md)) | Java 21, Spring Boot 3.3, Spring JDBC, PostgreSQL 16, Springdoc OpenAPI | `8080` | Расчёт прав ФАП-82, сканирование BCBP, загрузка рейсов и задержек (строго `airline_staff`), приём посадочных DCS, журнал и отчёты |
 | **Emulators** ([`emulators/`](emulators/README.md)) | Python 3.12, FastAPI, Uvicorn, httpx, Pydantic | `8081` | Внешние системы из C4/C2: DCS (100k пассажиров, поток посадочных), PMS отеля, служба трансфера, шлюз SMS/push |
-| **Frontend** ([`frontend/`](frontend/README.md)) | HTML5/CSS3/ES6+ SPA, Nginx 1.27 | `8082` | Кабинет пассажира по посадочному талону и рабочие места персонала (админ, авиакомпания, отель, водитель, камера хранения) |
+| **Frontend** ([`frontend/`](frontend/README.md)) | HTML5/CSS3/ES6+ SPA, Nginx 1.27 | `8082` | Кабинет пассажира по посадочному талону и рабочие кабинеты сотрудника авиакомпании и администратора |
 | **Database** | PostgreSQL 16 (схемы `data` и `dictionaries`) | из `.env` | Хранение рейсов, задержек, пассажиров, посадочных талонов, броней отелей, трансферов и ячеек хранения |
 
 ---
@@ -62,13 +62,10 @@ docker compose up -d --build
 
 | Логин | Роль | Назначение |
 | :--- | :--- | :--- |
-| `admin` | `admin` | Сводка из PostgreSQL, просмотр рейсов (read-only), партнёры, журнал операций, настройки ФАП-82 |
 | `airline` | `airline_staff` | **Единственная роль с правом загрузки рейсов (`POST /api/v1/flights`, `/import`) и ввода задержек** |
-| `hotel` | `hotel` (`HT-01`) | Заселение пассажиров и квоты отеля |
-| `driver` | `driver` (`TR-01`) | Проверка QR и посадка на трансфер |
-| `storage` | `storage` (`ST-01`) | Камера хранения багажа |
-| `s7dcs` | `dcs_provider` | Отправка событий регистрации DCS (также поддерживается заголовок `X-Api-Key`) |
-| `terminal` | `passenger_terminal` | Киоск сканирования посадочных талонов |
+| `admin` | `admin` | Сводка из PostgreSQL, просмотр рейсов (read-only), журнал операций, настройки ФАП-82 |
+| `s7dcs` | `dcs_provider` | Служебный токен DCS для отправки посадочных талонов (также поддерживается `X-Api-Key`) |
+| `terminal` | `passenger_terminal` | Служебный токен киоска сканирования посадочных |
 
 ---
 

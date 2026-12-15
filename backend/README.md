@@ -4,17 +4,17 @@ Spring Boot 3 / Java 21 / Maven / PostgreSQL 16 (Flyway). Реализует `AP
 
 Справочник по методам — [ENDPOINTS.md](ENDPOINTS.md), интерактивная документация — Swagger UI (см. ниже), спецификация DCS Ingest API в OpenAPI 3.0.3 YAML — [../docs/skycare-dcs-ingest-openapi.yaml](../docs/skycare-dcs-ingest-openapi.yaml). Что дорабатывать дальше — [TODO.md](TODO.md).
 
-> **Статус.** Версия `0.3.0-mvp`: подключена **PostgreSQL 16** (схемы `data.*` и `dictionaries.*`, конфигурация через `.env`, безопасное идемпотентное расширение столбцов DCS `dcs_schema_extension.sql`), реализован REST API приёма рейсов и регистраций пассажиров (`/api/v1/integrations/dcs/*`) с валидацией, защитой от дублей (`409 DUPLICATE_CHECK_IN`), проверкой `X-Api-Key` / Bearer `DCS_PROVIDER` и связкой с `/api/v1/scan`. 53 изолированных автотеста (без привязки к живой БД и фиксированным демо-данным) проходят успешно.
+> **Статус.** Версия `0.3.0-mvp`: подключена **PostgreSQL 16** (Docker Compose + Flyway миграция `V1__init_dcs_ingest.sql`), реализован REST API приёма рейсов и регистраций пассажиров (`/api/v1/integrations/dcs/*`) с валидацией, защитой от дублей (`409 DUPLICATE_CHECK_IN`), проверкой `X-Api-Key` / Bearer `DCS_PROVIDER` и связкой с `/api/v1/scan`. 53 изолированных автотеста (без привязки к живой БД и фиксированным демо-данным) проходят успешно.
 
 ## Запуск
 
 Нужны **JDK 21**, **Maven 3.9+** и **Docker Desktop** (для PostgreSQL).
 
 ```bash
-# 1. Запустите из корня репозитория (после настройки .env из .env.example)
-docker compose up -d --build backend
+# 1. Поднять PostgreSQL 16 (порт 5433, база skycare, логин/пароль skycare)
+docker compose up -d
 
-# 2. Или локально через Maven (с переменными окружения DB_HOST/DB_PORT/DB_NAME/DB_USER/DB_PASSWORD)
+# 2. Запустить бэкенд (Flyway автоматически применит миграцию V1__init_dcs_ingest.sql)
 mvn spring-boot:run        # http://localhost:8080, профиль demo
 
 # 3. Запустить автотесты (работают автономно на мок-данных без БД)
@@ -26,15 +26,12 @@ mvn test
 
 Демо-пользователи (пароль у всех `demo`):
 
-| login | роль | partner_id |
+| login | роль | назначение |
 |---|---|---|
-| `terminal` | passenger_terminal | — |
-| `airline` | airline_staff | — |
-| `hotel` | hotel | HT-01 |
-| `driver` | driver | TR-01 |
-| `storage` | storage | ST-01 |
-| `s7dcs` | dcs_provider | — |
-| `admin` | admin (всё) | — |
+| `airline` | `airline_staff` | Сотрудник авиакомпании (единственная роль для загрузки рейсов и ввода задержек) |
+| `admin` | `admin` | Администратор SkyCare (мониторинг БД, журнал, настройки) |
+| `terminal` | `passenger_terminal` | Служебный токен киоска сканирования посадочных |
+| `s7dcs` | `dcs_provider` | Служебный токен поставщика DCS (также поддерживается `X-Api-Key`) |
 
 Для интеграции поставщика DCS также поддерживается API-ключ: заголовок `X-Api-Key: skycare-dcs-demo-key` (задаётся в `skycare.dcs.api-key`).
 
@@ -51,7 +48,7 @@ mvn test
 ### Одноразовая загрузка тестового SQL-дампа (опционально)
 
 ```bash
-docker exec -i skycare-postgres psql -U skycare -d skycare < ../emulators/generated/seed_postgres.sql
+docker exec -i skycare-postgres psql -U skycare -d skycare < ../skycare-emulators/generated/seed_postgres.sql
 ```
 
 Демо-данные: рейсы `FL-1001` SU1234 (LED→SVO, задержка 520 мин), `FL-1002` SU1500 (без задержки),
