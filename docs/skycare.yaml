@@ -14,7 +14,7 @@ info:
     - **Поставщик данных DCS (`dcs_provider` / `X-Api-Key`)** — загружает расписание рейсов (`POST /api/v1/flights`, `POST /api/v1/flights/import`) и передаёт посадочные талоны (с номером телефона пассажира в BCBP `TEL:+...`) в `/api/v1/integrations/dcs/check-ins` с защитой от дублей (`409 DUPLICATE_CHECK_IN`).
     - **Сотрудник авиакомпании (`airline_staff`)** — просматривает 12-часовое табло вылетов (`GET /api/v1/flights`) и фиксирует/изменяет задержки рейсов (`PATCH /api/v1/flights/{flightId}/delay`). Загрузка расписания сотрудником авиакомпании запрещена (`403 FORBIDDEN`).
     - **Администратор (`admin`)** — просматривает табло рейсов, операционную сводку (`/api/v1/reports/operations`), агрегированный отчёт (`/api/v1/reports/summary`) и журнал событий (`/api/v1/journal`).
-    - **Пассажир / Терминал (`passenger_terminal` + `case_token`)** — сканирует штрихкод посадочного (`POST /api/v1/scan`), получает расчёт прав по ФАП-82 п. 99 (день ≥ 8 ч / ночь ≥ 6 ч — отель и трансфер; ≥ 2 ч — хранение багажа) и оформляет услуги. При оформлении SkyCare обращается к внешним API партнёров (отели, трансферы, камера хранения), записывает сервисные акты в `dictionaries.hotels`, `data.transfers`, `data.baggage` (по `pass_id`) и отправляет SMS-уведомления на номер телефона из посадочного талона.
+    - **Пассажир / Терминал (`passenger_terminal` + `case_token`)** — сканирует штрихкод посадочного (`POST /api/v1/scan`) или входит по коду бронирования (PNR) и фамилии (`POST /api/v1/scan/booking`), получает расчёт прав по ФАП-82 п. 99 (день ≥ 8 ч / ночь ≥ 6 ч — отель и трансфер; ≥ 2 ч — хранение багажа) и оформляет услуги. При оформлении SkyCare обращается к внешним API партнёров (отели, трансферы, камера хранения), записывает сервисные акты в `dictionaries.hotels`, `data.transfers`, `data.baggage` (по `pass_id`) и отправляет SMS-уведомления на номер телефона из посадочного талона.
 
     ### Аутентификация
     - `Authorization: Bearer <token>` — для пользователей (`airline_staff`, `admin`, `passenger_terminal`, `dcs_provider`) и обращений пассажиров (`case_token`).
@@ -235,6 +235,42 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '422':
           description: Некорректный штрихкод BCBP (`BCBP_INVALID`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/scan/booking:
+    post:
+      tags: [Пассажир и терминал]
+      operationId: scanByBooking
+      summary: Вход по коду бронирования (PNR) и фамилии — открыть обращение и получить права
+      description: |-
+        Находит актуальную регистрацию пассажира в `data.passes` по коду бронирования (`pnr`, 4–10 латинских букв/цифр) и фамилии (`last_name`, без учёта регистра и пробелов) и открывает его обращение с расчётом прав по ФАП-82.
+        При неверной фамилии или отсутствии PNR возвращает единую нейтральную ошибку `404 PASSENGER_NOT_IN_DCS`, не раскрывая существование бронирования.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BookingScanRequest'
+      responses:
+        '200':
+          description: Обращение открыто (содержит `case_token`, права и услуги)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CaseResponse'
+        '400':
+          description: 'Некорректный формат PNR или фамилии (`BAD_REQUEST`)'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 'Бронирование или рейс не найдены (`PASSENGER_NOT_IN_DCS`, `FLIGHT_NOT_FOUND`)'
           content:
             application/json:
               schema:
@@ -784,7 +820,7 @@ components:
     bearerAuth:
       type: http
       scheme: bearer
-      description: Токен пользователя (из `POST /api/v1/auth/login`) или `case_token` (из `POST /api/v1/scan`)
+      description: 'Токен пользователя (из `POST /api/v1/auth/login`) или `case_token` (из `POST /api/v1/scan` / `POST /api/v1/scan/booking`)'
     dcsApiKey:
       type: apiKey
       in: header
@@ -982,6 +1018,20 @@ components:
           example: 'M1IVANOV/IVAN         EABC123 LEDDMES7 1042 352Y012A0001 000 TEL:+79991234567'
         kiosk_id: { type: string, nullable: true }
         device_id: { type: string, nullable: true }
+
+    BookingScanRequest:
+      type: object
+      required: [pnr, last_name]
+      properties:
+        pnr:
+          type: string
+          minLength: 4
+          maxLength: 10
+          example: ABC123
+        last_name:
+          type: string
+          minLength: 2
+          example: IVANOV
 
     PassengerResponse:
       type: object

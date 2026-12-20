@@ -113,6 +113,38 @@ public class JdbcIngestRepository implements IngestRepository {
     }
 
     @Override
+    public Optional<DcsPassenger> findCheckedInPassengerByBooking(String normalizedPnr, String normalizedLastName) {
+        if (normalizedPnr == null || normalizedPnr.isBlank()
+                || normalizedLastName == null || normalizedLastName.isBlank()) {
+            return Optional.empty();
+        }
+        String pnr = norm(normalizedPnr);
+        String lastName = norm(normalizedLastName);
+        String sql = """
+                SELECT f.flight_number,
+                       (f.scheduled_departure AT TIME ZONE 'UTC')::date AS flight_date,
+                       SPLIT_PART(p.full_name, ' ', 1) AS surname,
+                       LTRIM(SUBSTRING(p.full_name FROM LENGTH(SPLIT_PART(p.full_name, ' ', 1)) + 1)) AS given_name,
+                       p.pnr,
+                       COALESCE(p.seat_number, '') AS seat,
+                       p.phone
+                FROM data.passes p
+                JOIN data.flights f ON f.id = p.flight_id
+                WHERE UPPER(TRIM(p.pnr)) = ?
+                  AND (
+                        UPPER(SPLIT_PART(TRIM(p.full_name), ' ', 1)) = ?
+                     OR UPPER(SPLIT_PART(TRIM(p.full_name), '/', 1)) = ?
+                     OR UPPER(TRIM(p.full_name)) = ?
+                  )
+                ORDER BY (f.status = 'delayed') DESC, f.scheduled_departure DESC, p.id DESC
+                LIMIT 1
+                """;
+        List<DcsPassenger> rows = jdbc.query(sql, JdbcIngestRepository::mapDcsPassenger,
+                pnr, lastName, lastName, lastName);
+        return rows.isEmpty() ? Optional.empty() : Optional.of(rows.get(0));
+    }
+
+    @Override
     public List<DcsPassenger> manifestForFlight(String flightNumber, LocalDate flightDate) {
         String sql = """
                 SELECT f.flight_number,

@@ -4,8 +4,10 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.regex.Pattern;
 import org.springframework.stereotype.Service;
 import ru.skycare.common.error.AppException;
 import ru.skycare.common.error.ErrorCode;
@@ -16,6 +18,8 @@ import ru.skycare.dcs.domain.IngestRepository;
 /** Проверка подлинности посадочного талона через DCS (БД принятых регистраций + адаптер DCS) и просмотр манифеста. */
 @Service
 public class DcsService {
+    private static final Pattern PNR_PATTERN = Pattern.compile("^[A-Z0-9]{4,10}$");
+
     private final DcsClient client;
     private final IngestRepository ingest;
 
@@ -40,6 +44,31 @@ public class DcsService {
                         "Пассажир " + surname + " (PNR " + pnr + ") не найден среди зарегистрированных на рейс "
                                 + flightNumber + " на " + flightDate + " в системе DCS",
                         Map.of("flight_number", flightNumber, "pnr", pnr)));
+    }
+
+    public DcsPassenger findCheckedInByBooking(String rawPnr, String rawLastName) {
+        String pnr = rawPnr == null ? "" : rawPnr.trim().toUpperCase(Locale.ROOT);
+        String lastName = rawLastName == null ? "" : rawLastName.trim().toUpperCase(Locale.ROOT);
+        if (!PNR_PATTERN.matcher(pnr).matches()) {
+            throw new AppException(ErrorCode.BAD_REQUEST,
+                    "Укажите корректный код бронирования (PNR: от 4 до 10 латинских букв или цифр)",
+                    Map.of("pnr", "от 4 до 10 латинских букв или цифр"));
+        }
+        if (lastName.length() < 2) {
+            throw new AppException(ErrorCode.BAD_REQUEST,
+                    "Укажите фамилию пассажира (не менее 2 символов)",
+                    Map.of("last_name", "не менее 2 символов"));
+        }
+        Optional<DcsPassenger> fromDb = ingest.findCheckedInPassengerByBooking(pnr, lastName);
+        Optional<DcsPassenger> found = fromDb.isPresent()
+                ? fromDb
+                : client.findByBooking(pnr, lastName);
+        return found
+                .filter(DcsPassenger::checkedIn)
+                .orElseThrow(() -> new AppException(
+                        ErrorCode.PASSENGER_NOT_IN_DCS,
+                        "Бронирование не найдено — проверьте код брони (PNR) и фамилию",
+                        Map.of()));
     }
 
     public List<DcsPassenger> manifest(String flightNumber, LocalDate flightDate) {

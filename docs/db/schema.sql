@@ -216,55 +216,10 @@ CREATE TRIGGER trg_delays_sync_flight
     EXECUTE FUNCTION data.sync_flight_on_delay();
 
 -- ============================================================================
--- 6. МИНИМАЛЬНЫЕ СИСТЕМНЫЕ СПРАВОЧНИКИ (IATA-коды и учётные записи персонала)
+-- 6. ЧИСТЫЙ СТАРТ БАЗЫ ДАННЫХ (0 СТРОК ВО ВСЕХ 9 ТАБЛИЦАХ)
 -- ============================================================================
--- Операционные таблицы (flights, delays, passes, baggage, transfers) и
--- размещения в отелях (hotels) намеренно остаются пустыми — в работе
--- они заполняются из API эмуляторов и кабинета сотрудника авиакомпании.
-
-INSERT INTO dictionaries.airlines (iata_code, name, contact_email, contact_phone) VALUES
-    ('S7', 'S7 Airlines',         'ops@s7.example',       '+7 800 700-07-07'),
-    ('SU', 'Аэрофлот',            'ops@aeroflot.example', '+7 800 444-55-55'),
-    ('U6', 'Уральские авиалинии', 'ops@uralair.example',  '+7 800 770-02-62'),
-    ('DP', 'Победа',              'ops@pobeda.example',   '+7 809 505-47-77'),
-    ('UT', 'UTair',               'ops@utair.example',    '+7 800 234-00-88'),
-    ('FV', 'Россия',              'ops@rossiya.example',  '+7 800 444-55-55')
-ON CONFLICT (iata_code) DO NOTHING;
-
-INSERT INTO dictionaries.airports (iata_code, name, city, timezone) VALUES
-    ('DME', 'Домодедово',          'Москва',           'Europe/Moscow'),
-    ('SVO', 'Шереметьево',         'Москва',           'Europe/Moscow'),
-    ('VKO', 'Внуково',             'Москва',           'Europe/Moscow'),
-    ('LED', 'Пулково',             'Санкт-Петербург',  'Europe/Moscow'),
-    ('OVB', 'Толмачёво',           'Новосибирск',      'Asia/Novosibirsk'),
-    ('AER', 'Сочи',                'Сочи',             'Europe/Moscow'),
-    ('KZN', 'Казань',              'Казань',           'Europe/Moscow'),
-    ('SVX', 'Кольцово',            'Екатеринбург',     'Asia/Yekaterinburg'),
-    ('IKT', 'Иркутск',             'Иркутск',          'Asia/Irkutsk'),
-    ('KGD', 'Храброво',            'Калининград',      'Europe/Kaliningrad'),
-    ('MRV', 'Минеральные Воды',    'Минеральные Воды', 'Europe/Moscow'),
-    ('UFA', 'Уфа',                 'Уфа',              'Asia/Yekaterinburg'),
-    ('KUF', 'Курумоч',             'Самара',           'Europe/Samara'),
-    ('GOJ', 'Стригино',            'Нижний Новгород',  'Europe/Moscow'),
-    ('VOG', 'Гумрак',              'Волгоград',        'Europe/Volgograd'),
-    ('VVO', 'Кневичи',             'Владивосток',      'Asia/Vladivostok'),
-    ('KHV', 'Новый',               'Хабаровск',        'Asia/Vladivostok'),
-    ('KJA', 'Емельяново',          'Красноярск',       'Asia/Krasnoyarsk'),
-    ('IST', 'Istanbul Airport',    'Стамбул',          'Europe/Istanbul'),
-    ('AYT', 'Antalya Airport',     'Анталья',          'Europe/Istanbul'),
-    ('DXB', 'Dubai International', 'Дубай',            'Asia/Dubai'),
-    ('ALA', 'Алматы',              'Алматы',           'Asia/Almaty'),
-    ('TAS', 'Ташкент',             'Ташкент',          'Asia/Tashkent'),
-    ('PEK', 'Beijing Capital',     'Пекин',            'Asia/Shanghai'),
-    ('EVN', 'Звартноц',            'Ереван',           'Asia/Yerevan'),
-    ('MSQ', 'Минск-2',             'Минск',            'Europe/Minsk')
-ON CONFLICT (iata_code) DO NOTHING;
-
-INSERT INTO dictionaries.users (login, full_name, role, airline_id)
-SELECT 'airline', 'Диспетчер S7 Airlines', 'airline_staff',
-       (SELECT id FROM dictionaries.airlines WHERE iata_code = 'S7' LIMIT 1)
-ON CONFLICT (login) DO NOTHING;
-
-INSERT INTO dictionaries.users (login, full_name, role, airline_id)
-VALUES ('admin', 'Администратор SkyCare', 'admin', NULL)
-ON CONFLICT (login) DO NOTHING;
+-- Все 9 таблиц намеренно инициализируются на 100% пустыми (без seed-записей):
+--   * dictionaries.airlines и dictionaries.airports автоматически добавляются
+--     через JdbcFlightRepository при первом импорте рейсов из DCS;
+--   * задержки, посадочные талоны и сервисные акты (отели, трансферы, багаж)
+--     создаются в реальном времени в процессе работы платформы.

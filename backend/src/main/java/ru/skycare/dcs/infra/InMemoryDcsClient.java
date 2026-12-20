@@ -25,6 +25,19 @@ public class InMemoryDcsClient implements DcsClient {
     }
 
     @Override
+    public Optional<DcsPassenger> findByBooking(String normalizedPnr, String normalizedLastName) {
+        if (normalizedPnr == null || normalizedPnr.isBlank()
+                || normalizedLastName == null || normalizedLastName.isBlank()) {
+            return Optional.empty();
+        }
+        String np = norm(normalizedPnr);
+        String nl = norm(normalizedLastName);
+        return passengers.values().stream()
+                .filter(p -> norm(p.pnr()).equals(np) && matchesSurname(p.surname(), nl))
+                .max(Comparator.comparing(DcsPassenger::flightDate));
+    }
+
+    @Override
     public List<DcsPassenger> manifest(String flightNumber, LocalDate flightDate) {
         String normFlight = norm(flightNumber);
         return passengers.values().stream()
@@ -45,5 +58,12 @@ public class InMemoryDcsClient implements DcsClient {
 
     private static String norm(String s) {
         return s == null ? "" : s.trim().toUpperCase(Locale.ROOT);
+    }
+
+    private static boolean matchesSurname(String stored, String normalizedLastName) {
+        String s = norm(stored);
+        if (s.equals(normalizedLastName)) return true;
+        if (s.split("\\s+")[0].equals(normalizedLastName)) return true;
+        return s.split("/")[0].equals(normalizedLastName);
     }
 }

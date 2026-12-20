@@ -32,6 +32,7 @@ import ru.skycare.caseflow.domain.ServiceOrderEvents.ServiceIssued;
 import ru.skycare.caseflow.domain.ServiceOrderEvents.ServiceRedeemed;
 import ru.skycare.caseflow.infra.JdbcCaseAuditListener;
 import ru.skycare.common.ReasonCode;
+import ru.skycare.dcs.domain.DcsPassenger;
 import ru.skycare.dcs.domain.DcsProvider;
 import ru.skycare.dcs.domain.IngestCheckIn;
 import ru.skycare.dcs.domain.IngestPassenger;
@@ -129,6 +130,18 @@ class NineTableJdbcTest {
             assertFalse(sql.contains("hotel_id"), "SQL must not reference hotel_id: " + sql);
             assertFalse(sql.contains("transfer_id"), "SQL must not reference transfer_id: " + sql);
         }
+
+        // Booking lookup queries data.passes JOIN data.flights with delayed-first ordering
+        Optional<DcsPassenger> byBooking = repo.findCheckedInPassengerByBooking("pnr001", "ivanov");
+        assertTrue(byBooking.isPresent());
+        assertEquals("IVANOV", byBooking.get().surname());
+        assertEquals("PNR001", byBooking.get().pnr());
+        String bookingSql = executedSql.get(executedSql.size() - 1);
+        assertTrue(bookingSql.contains("UPPER(TRIM(p.pnr)) = ?"));
+        assertTrue(bookingSql.contains("UPPER(SPLIT_PART(TRIM(p.full_name), ' ', 1)) = ?"));
+        assertTrue(bookingSql.contains("UPPER(SPLIT_PART(TRIM(p.full_name), '/', 1)) = ?"));
+        assertTrue(bookingSql.contains("UPPER(TRIM(p.full_name)) = ?"));
+        assertTrue(bookingSql.contains("ORDER BY (f.status = 'delayed') DESC, f.scheduled_departure DESC, p.id DESC"));
     }
 
     @Test

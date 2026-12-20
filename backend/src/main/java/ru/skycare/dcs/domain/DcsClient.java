@@ -12,6 +12,10 @@ public interface DcsClient {
 
     Optional<DcsPassenger> findPassenger(String flightNumber, LocalDate flightDate, String surname, String pnr);
 
+    default Optional<DcsPassenger> findByBooking(String normalizedPnr, String normalizedLastName) {
+        return Optional.empty();
+    }
+
     List<DcsPassenger> manifest(String flightNumber, LocalDate flightDate);
 
     void register(DcsPassenger passenger);

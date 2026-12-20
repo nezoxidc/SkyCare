@@ -131,6 +131,45 @@ class SpringContextSmokeTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error.code", is("BAD_REQUEST")))
                 .andExpect(jsonPath("$.error.details.barcode", containsString("")));
+
+        // Вход пассажира по коду брони (PNR) и фамилии (в нижнем регистре и с пробелами) -> открывает то же обращение
+        mvc.perform(post("/api/v1/scan/booking")
+                        .header("Authorization", "Bearer " + terminalToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"pnr\":\"  abc1234  \",\"last_name\":\"  ivanov  \"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id", is(caseId)))
+                .andExpect(jsonPath("$.passenger.surname", is("IVANOV")))
+                .andExpect(jsonPath("$.passenger.pnr", is("ABC1234")))
+                .andExpect(jsonPath("$.passenger.phone", is("+79161000001")));
+
+        String neutralNotFound = "Бронирование не найдено — проверьте код брони (PNR) и фамилию";
+
+        // Существующий PNR + НЕВЕРНАЯ фамилия -> единая нейтральная ошибка 404 PASSENGER_NOT_IN_DCS
+        mvc.perform(post("/api/v1/scan/booking")
+                        .header("Authorization", "Bearer " + terminalToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"pnr\":\"ABC1234\",\"last_name\":\"PETROV\"}"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.error.code", is("PASSENGER_NOT_IN_DCS")))
+                .andExpect(jsonPath("$.error.message", is(neutralNotFound)));
+
+        // Неизвестный PNR + любая фамилия -> та же самая нейтральная ошибка 404 PASSENGER_NOT_IN_DCS
+        mvc.perform(post("/api/v1/scan/booking")
+                        .header("Authorization", "Bearer " + terminalToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"pnr\":\"NOPE999\",\"last_name\":\"IVANOV\"}"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.error.code", is("PASSENGER_NOT_IN_DCS")))
+                .andExpect(jsonPath("$.error.message", is(neutralNotFound)));
+
+        // Слишком короткий PNR -> 400 BAD_REQUEST
+        mvc.perform(post("/api/v1/scan/booking")
+                        .header("Authorization", "Bearer " + terminalToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"pnr\":\"A1\",\"last_name\":\"IVANOV\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code", is("BAD_REQUEST")));
     }
 
     @Test
