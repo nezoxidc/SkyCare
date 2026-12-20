@@ -25,8 +25,12 @@
     return {
       target_url: ($('dcs-target')?.value || '').trim(),
       api_key: ($('dcs-key')?.value || '').trim(),
-      interval_sec: parseFloat($('dcs-interval')?.value || '3.0'),
-      jitter_sec: parseFloat($('dcs-jitter')?.value || '1.0'),
+      interval_sec: Math.max(0.05, parseFloat($('dcs-interval')?.value || '3.0') || 3.0),
+      jitter_sec: Math.max(0, parseFloat($('dcs-jitter')?.value || '1.0') || 0),
+      batch_size: Math.max(1, Math.min(50, parseInt($('dcs-batch')?.value || '1', 10) || 1)),
+      order_mode: $('dcs-order')?.value || 'nearest_first',
+      unique_only: $('dcs-unique') ? $('dcs-unique').checked : true,
+      max_events: Math.max(0, parseInt($('dcs-max')?.value || '0', 10) || 0),
     };
   }
 
@@ -124,7 +128,9 @@
 
       const badge = $('dcs-stream-badge');
       if (badge) {
-        badge.textContent = s.running ? `Поток идёт (${s.interval_sec}с ±${s.jitter_sec}с)` : 'Поток остановлен';
+        badge.textContent = s.running
+          ? `Поток идёт (${s.batch_size || 1} шт / ${s.interval_sec}с ±${s.jitter_sec}с)`
+          : 'Поток остановлен';
         badge.className = 'badge ' + (s.running ? 'badge-ok' : 'badge-muted');
       }
       const s3 = $('step3-badge');
@@ -140,8 +146,9 @@
       if (s.dataset) {
         if (s1) { s1.textContent = 'Готово'; s1.className = 'badge badge-ok'; }
         if (info) {
+          const rem = typeof s.remaining_unique === 'number' ? ` · осталось уникальных: ${s.remaining_unique}` : '';
           info.textContent =
-            `Пассажиров: ${s.dataset.passengers_count} · рейсов: ${s.dataset.flights_count} · регистраций: ${s.dataset.check_ins_count}` +
+            `Пассажиров: ${s.dataset.passengers_count} · рейсов: ${s.dataset.flights_count} · регистраций: ${s.dataset.check_ins_count}${rem}` +
             (s.sent_total > 0 ? ` · отправлено: ${s.sent_total} (принято: ${s.accepted}, дубли: ${s.duplicates}, ошибки: ${s.errors})` : '');
         }
       } else {
@@ -252,11 +259,16 @@
   });
 
   $('btn-dcs-gen')?.addEventListener('click', async () => {
-    showBanner('warn', 'Генерация 100 000 пассажиров, 9 000 рейсов и ~38 000 регистраций…');
+    const winH = Math.max(1, Math.min(24, parseInt($('dcs-win-hours')?.value || '12', 10) || 12));
+    const paxPer = Math.max(10, Math.min(300, parseInt($('dcs-pax-flight')?.value || '200', 10) || 200));
+    showBanner('warn', `Генерация уникальных пассажиров (окно ${winH} ч, до ${paxPer} пасс./рейс)…`);
     try {
-      const res = await req('/api/dcs/dataset/generate', {});
+      const res = await req('/api/dcs/dataset/generate', {
+        checkins_window_hours: winH,
+        pax_per_flight: paxPer,
+      });
       showOut(res);
-      showBanner('ok', `Датасет сгенерирован за ${res.dataset.elapsed_sec} с`);
+      showBanner('ok', `Датасет готов за ${res.dataset.elapsed_sec} с (${res.dataset.check_ins_count} уникальных регистраций)`);
       showToast('Датасет готов');
       await refreshDcs();
     } catch (e) {
@@ -310,7 +322,12 @@
   $('btn-dcs-send-one')?.addEventListener('click', async () => {
     try {
       const c = cfg();
-      const r = await req('/api/dcs/send-one', { target_url: c.target_url, api_key: c.api_key });
+      const r = await req('/api/dcs/send-one', {
+        target_url: c.target_url,
+        api_key: c.api_key,
+        order_mode: c.order_mode,
+        unique_only: c.unique_only,
+      });
       showOut(r.result);
       await refreshDcs();
     } catch (e) {
@@ -347,10 +364,18 @@
   });
 
   $('btn-dcs-load')?.addEventListener('click', async () => {
-    showBanner('warn', 'Выполняется нагрузочный прогон (500 регистраций)…');
+    const c = cfg();
+    const cnt = Math.max(10, Math.min(10000, parseInt($('dcs-load-count')?.value || '500', 10) || 500));
+    showBanner('warn', `Выполняется нагрузочный прогон (${cnt} уникальных регистраций)…`);
     try {
-      const c = cfg();
-      const res = await req('/api/dcs/load-test', { target_url: c.target_url, api_key: c.api_key, count: 500, concurrency: 12 });
+      const res = await req('/api/dcs/load-test', {
+        target_url: c.target_url,
+        api_key: c.api_key,
+        count: cnt,
+        concurrency: 12,
+        order_mode: c.order_mode,
+        unique_only: c.unique_only,
+      });
       showOut(res);
       showBanner('ok', `Готово: ${res.sent} шт. за ${res.elapsed_sec} с (${res.throughput_rps} req/s, p95=${res.latency_ms.p95} мс)`);
       await refreshDcs();

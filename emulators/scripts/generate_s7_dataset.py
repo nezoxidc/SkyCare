@@ -255,14 +255,29 @@ def generate_check_ins(passengers: list[dict], flights: list[dict],
         upcoming = [f for f in flights if datetime.fromisoformat(f["scheduled_departure"]) >= ref_now]
         target_flights = upcoming[: max(1, min(len(upcoming), 3))]
 
-    check_ins: list[dict] = []
+    # Сортируем целевые рейсы от самого ближайшего вылета к более поздним
+    target_flights.sort(key=lambda f: f["scheduled_departure"])
+
+    # Единый перемешанный пул уникальных пассажиров — один пассажир НЕ повторяется на разных рейсах
     total_pax = len(passengers)
+    pax_pool = list(range(total_pax))
+    rng.shuffle(pax_pool)
+    pool_pos = 0
+
+    check_ins: list[dict] = []
     evt_seq = 1
 
     for f in target_flights:
-        n_pax = min(pax_per_flight, f["capacity"], total_pax)
-        chosen_indices = rng.sample(range(total_pax), n_pax)
+        remaining_pax = total_pax - pool_pos
+        if remaining_pax <= 0:
+            break
+        n_pax = min(pax_per_flight, f["capacity"], remaining_pax)
+        chosen_indices = pax_pool[pool_pos : pool_pos + n_pax]
+        pool_pos += n_pax
+
         f_date = date.fromisoformat(f["flight_date"])
+        sched_dt = datetime.fromisoformat(f["scheduled_departure"])
+        mins_until_dep = max(1.0, (sched_dt - ref_now).total_seconds() / 60.0)
         julian = f_date.timetuple().tm_yday
         digits = f["flight_number"][2:]
 
@@ -277,10 +292,14 @@ def generate_check_ins(passengers: list[dict], flights: list[dict],
                 p["surname"], p["given_name"], pnr, f["origin"], f["destination"],
                 f["carrier"], digits, julian, seat, seat_idx + 1, p.get("phone")
             )
+            # Взвешенный ключ приоритета: чем ближе вылет, тем раньше событие идёт в поток,
+            # с реалистичным перекрытием соседних рейсов
+            priority = mins_until_dep + rng.expovariate(1.0 / 75.0)
             check_ins.append({
                 "event_id": f"S7-EVT-{f['flight_date'].replace('-', '')}-{run_tag}-{evt_seq:07d}",
                 "flight_number": f["flight_number"],
                 "flight_date": f["flight_date"],
+                "scheduled_departure": f["scheduled_departure"],
                 "full_name": p["full_name"],
                 "phone": p["phone"],
                 "passenger": p,
@@ -291,10 +310,14 @@ def generate_check_ins(passengers: list[dict], flights: list[dict],
                 "barcode": barcode,
                 "provider": "s7_dcs",
                 "checked_in_at": checked_at.isoformat(timespec="seconds"),
+                "_priority": round(priority, 2),
             })
             evt_seq += 1
 
-    rng.shuffle(check_ins)
+    # Сортируем по взвешенному приоритету (ближайшие рейсы заполняются первыми, но естественно)
+    check_ins.sort(key=lambda item: item["_priority"])
+    for item in check_ins:
+        item.pop("_priority", None)
     return check_ins
 
 
