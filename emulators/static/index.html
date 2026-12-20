@@ -177,11 +177,11 @@
           <div class="form-grid" style="margin-top:10px">
             <div class="field">
               <label for="dcs-target">Адрес сервера SkyCare</label>
-              <input id="dcs-target" type="text" value="" placeholder="Из .env (http://backend:8080)">
+              <input id="dcs-target" type="text" value="" autocomplete="off" placeholder="Из .env (http://backend:8080)">
             </div>
             <div class="field">
               <label for="dcs-key">Ключ доступа поставщика</label>
-              <input id="dcs-key" type="password" value="" placeholder="Из .env (оставьте пустым)">
+              <input id="dcs-key" type="text" value="" autocomplete="off" placeholder="Из .env (оставьте пустым)">
             </div>
           </div>
         </details>
@@ -698,8 +698,8 @@
 
 <div class="toast" id="toast"></div>
 
-<script src="/static/app.js"></script>
-<script src="/static/dcs-tab.js"></script>
-<script src="/static/partners-tab.js"></script>
+<script src="/static/app.js?v=3"></script>
+<script src="/static/dcs-tab.js?v=3"></script>
+<script src="/static/partners-tab.js?v=3"></script>
 </body>
 </html>
