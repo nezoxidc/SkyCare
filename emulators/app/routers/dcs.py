@@ -26,6 +26,16 @@ DEFAULT_BACKEND_URL = os.getenv("SKYCARE_BACKEND_URL", "http://127.0.0.1:8080").
 DEFAULT_API_KEY = os.getenv("SKYCARE_DCS_API_KEY", "skycare-dcs-demo-key")
 
 
+def _resolve_target_url(raw: str | None) -> str:
+    val = (raw or "").strip().rstrip("/")
+    return val or dcs_state.target_url or DEFAULT_BACKEND_URL
+
+
+def _resolve_api_key(raw: str | None) -> str:
+    val = (raw or "").strip()
+    return val or dcs_state.api_key or DEFAULT_API_KEY
+
+
 class GenerateDatasetRequest(BaseModel):
     passengers: int = Field(default=100_000, ge=100, le=200_000)
     days: int = Field(default=90, ge=2, le=180)
@@ -180,8 +190,8 @@ async def backend_snapshot(
     api_key: str | None = None,
     limit: int = 8,
 ) -> dict[str, Any]:
-    base = (target_url or dcs_state.target_url or DEFAULT_BACKEND_URL).rstrip("/")
-    key = api_key or dcs_state.api_key or DEFAULT_API_KEY
+    base = _resolve_target_url(target_url)
+    key = _resolve_api_key(api_key)
     headers = {"X-Api-Key": key}
     try:
         async with httpx.AsyncClient(timeout=5.0, trust_env=False) as client:
@@ -242,15 +252,17 @@ async def push_flights(req: PushFlightsRequest) -> dict[str, Any]:
     if not p.exists():
         raise DomainError(404, "DATASET_NOT_GENERATED", "Сначала сгенерируйте датасет (POST /api/dcs/dataset/generate)")
     flights = json.loads(p.read_text(encoding="utf-8"))[: req.limit]
+    base = _resolve_target_url(req.target_url)
+    key = _resolve_api_key(req.api_key)
     saved = 0
     t0 = time.perf_counter()
     async with httpx.AsyncClient(timeout=30.0, trust_env=False) as client:
         for i in range(0, len(flights), 500):
             chunk = flights[i : i + 500]
             r = await client.post(
-                f"{req.target_url.rstrip('/')}/api/v1/flights/import",
+                f"{base}/api/v1/flights/import",
                 json={"flights": chunk},
-                headers={"X-Api-Key": req.api_key, "Content-Type": "application/json"},
+                headers={"X-Api-Key": key, "Content-Type": "application/json"},
             )
             if r.status_code != 200:
                 raise DomainError(r.status_code, "BACKEND_ERROR", f"SkyCare Backend вернул HTTP {r.status_code}: {r.text[:300]}")
@@ -268,8 +280,8 @@ async def start_stream(req: StreamStartRequest) -> dict[str, Any]:
     dcs_state.load_check_ins()
     if dcs_state.running:
         return {"status": "already_running", **dcs_state.snapshot()}
-    dcs_state.target_url = req.target_url.rstrip("/")
-    dcs_state.api_key = req.api_key
+    dcs_state.target_url = _resolve_target_url(req.target_url)
+    dcs_state.api_key = _resolve_api_key(req.api_key)
     dcs_state.interval_sec = req.interval_sec
     dcs_state.jitter_sec = req.jitter_sec
     dcs_state.running = True
@@ -296,7 +308,7 @@ async def send_one(req: SendOneRequest) -> dict[str, Any]:
         payload = items[dcs_state.cursor]
         dcs_state.cursor += 1
     async with httpx.AsyncClient(timeout=15.0, trust_env=False) as client:
-        res = await _post_checkin(client, req.target_url, req.api_key, payload)
+        res = await _post_checkin(client, _resolve_target_url(req.target_url), _resolve_api_key(req.api_key), payload)
     return {"sent_payload": payload, "result": res}
 
 
@@ -305,7 +317,7 @@ async def send_duplicate(req: SendOneRequest) -> dict[str, Any]:
     if dcs_state.last_event is None:
         raise DomainError(400, "NO_PREVIOUS_EVENT", "Сначала отправьте хотя бы одно событие через /api/dcs/send-one")
     async with httpx.AsyncClient(timeout=15.0, trust_env=False) as client:
-        res = await _post_checkin(client, req.target_url, req.api_key, dcs_state.last_event)
+        res = await _post_checkin(client, _resolve_target_url(req.target_url), _resolve_api_key(req.api_key), dcs_state.last_event)
     return {"sent_payload": dcs_state.last_event, "result": res}
 
 
@@ -324,15 +336,17 @@ async def load_test(req: LoadTestRequest) -> dict[str, Any]:
     statuses: Counter[str] = Counter()
     started = time.perf_counter()
 
+    base = _resolve_target_url(req.target_url)
+    key = _resolve_api_key(req.api_key)
     async with httpx.AsyncClient(timeout=30.0, trust_env=False, limits=httpx.Limits(max_connections=req.concurrency * 2)) as client:
         async def worker(p: dict[str, Any]) -> None:
             async with sem:
                 t0 = time.perf_counter()
                 try:
                     r = await client.post(
-                        f"{req.target_url.rstrip('/')}/api/v1/integrations/dcs/check-ins",
+                        f"{base}/api/v1/integrations/dcs/check-ins",
                         json=p,
-                        headers={"X-Api-Key": req.api_key, "Content-Type": "application/json"},
+                        headers={"X-Api-Key": key, "Content-Type": "application/json"},
                     )
                     statuses[str(r.status_code)] += 1
                     latencies.append((time.perf_counter() - t0) * 1000)
