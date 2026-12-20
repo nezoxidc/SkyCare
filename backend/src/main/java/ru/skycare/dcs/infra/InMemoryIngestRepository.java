@@ -19,6 +19,7 @@ import ru.skycare.dcs.domain.IngestStats;
 import ru.skycare.dcs.domain.StoredCheckIn;
 import ru.skycare.flight.domain.Flight;
 import ru.skycare.flight.domain.FlightRepository;
+import ru.skycare.flight.domain.FlightStatus;
 
 /** In-memory реализация IngestRepository для изолированных юнит- и мок-тестов без PostgreSQL. */
 public class InMemoryIngestRepository implements IngestRepository {
@@ -94,6 +95,27 @@ public class InMemoryIngestRepository implements IngestRepository {
     }
 
     @Override
+    public Optional<DcsPassenger> findCheckedInPassengerByBooking(String normalizedPnr, String normalizedLastName) {
+        if (normalizedPnr == null || normalizedPnr.isBlank()
+                || normalizedLastName == null || normalizedLastName.isBlank()) {
+            return Optional.empty();
+        }
+        String np = norm(normalizedPnr);
+        String nl = norm(normalizedLastName);
+        return checkInsById.values().stream()
+                .filter(c -> norm(c.pnr()).equals(np) && matchesSurname(c, nl))
+                .max(Comparator
+                        .comparing((StoredCheckIn c) -> {
+                            Flight f = flightsById.get(c.flightId());
+                            return f != null && f.status() == FlightStatus.DELAYED;
+                        })
+                        .thenComparing(StoredCheckIn::flightDate)
+                        .thenComparingLong(StoredCheckIn::id))
+                .map(c -> new DcsPassenger(c.flightNumber(), c.flightDate(), c.surname(), c.givenName(),
+                        c.pnr(), c.seat(), true, c.provider(), c.phone()));
+    }
+
+    @Override
     public List<DcsPassenger> manifestForFlight(String flightNumber, LocalDate flightDate) {
         String nf = norm(flightNumber);
         return checkInsById.values().stream()
@@ -131,5 +153,16 @@ public class InMemoryIngestRepository implements IngestRepository {
 
     private static String norm(String s) {
         return s == null ? "" : s.trim().toUpperCase(Locale.ROOT);
+    }
+
+    private static boolean matchesSurname(StoredCheckIn c, String normalizedLastName) {
+        String sur = norm(c.surname());
+        if (sur.equals(normalizedLastName)) return true;
+        if (sur.split("\\s+")[0].equals(normalizedLastName)) return true;
+        if (sur.split("/")[0].equals(normalizedLastName)) return true;
+        String full = (sur + " " + norm(c.givenName())).trim();
+        return full.equals(normalizedLastName)
+                || full.split("\\s+")[0].equals(normalizedLastName)
+                || full.split("/")[0].equals(normalizedLastName);
     }
 }

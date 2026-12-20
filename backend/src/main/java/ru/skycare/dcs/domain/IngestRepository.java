@@ -17,6 +17,10 @@ public interface IngestRepository {
 
     Optional<DcsPassenger> findCheckedInPassenger(String flightNumber, LocalDate flightDate, String surname, String pnr);
 
+    default Optional<DcsPassenger> findCheckedInPassengerByBooking(String normalizedPnr, String normalizedLastName) {
+        return Optional.empty();
+    }
+
     List<DcsPassenger> manifestForFlight(String flightNumber, LocalDate flightDate);
 
     List<StoredCheckIn> latestCheckIns(int limit);

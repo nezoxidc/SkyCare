@@ -37,7 +37,7 @@ public class FlightService {
                 .orElseThrow(() -> new AppException(ErrorCode.FLIGHT_NOT_FOUND, "Рейс не найден"));
     }
 
-    /** Загрузка одного рейса непосредственно сотрудником авиакомпании. */
+    /** Загрузка одного рейса поставщиком DCS. */
     @Transactional
     public Flight uploadFlight(String carrier, String flightNumber, LocalDate flightDate,
                                String origin, String destination, LocalDateTime scheduledDeparture,
@@ -50,7 +50,7 @@ public class FlightService {
         return saved;
     }
 
-    /** Массовая загрузка расписания рейсов сотрудником авиакомпании. */
+    /** Массовая загрузка расписания рейсов поставщиком DCS. */
     @Transactional
     public int importFlights(List<FlightUploadItem> items, String actor) {
         if (items == null || items.isEmpty()) {

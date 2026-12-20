@@ -2,7 +2,7 @@ package ru.skycare.report.domain;
 
 import java.util.List;
 
-/** Снимок реальных партнёрских данных и услуг из 10-табличной схемы PostgreSQL (dictionaries + data). */
+/** Снимок партнёрских каталогов и реальных актов услуг из 9-табличной схемы PostgreSQL (dictionaries + data). */
 public record OperationsSnapshot(
         List<HotelInfo> hotels,
         List<HotelStayInfo> hotelStays,

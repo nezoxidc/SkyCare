@@ -1,0 +1,1048 @@
+openapi: 3.0.3
+
+info:
+  title: SkyCare Partner Emulators API (Отели, Трансферы, Багаж, Шлюз SMS)
+  version: 1.4.0
+  description: |-
+    OpenAPI-спецификация API эмуляторов внешних систем, которые вызывает `skycare-backend` (FastAPI, порт `8081`).
+    Сервис хранит настраиваемые синтетические данные в памяти (без прямого доступа к PostgreSQL):
+    1. **Отели (PMS API)** — каталог отелей-партнёров, управление номерным фондом, бронирование и отмена номеров (`409 NO_ROOMS_AVAILABLE`, симуляция сбоя `503 HOTEL_API_UNAVAILABLE`).
+    2. **Трансферы (API)** — расписание шаттлов (`to_hotel` / `to_airport`), управление вместимостью и статусами, запись и снятие пассажиров (`409 NO_SEATS_AVAILABLE`, симуляция сбоя `503 TRANSFER_API_UNAVAILABLE`).
+    3. **Камера хранения / Багаж (API)** — ячейки хранения с лимитом веса, приём и выдача багажа (`409 NO_CELLS_AVAILABLE`, симуляция сбоя `503 BAGGAGE_API_UNAVAILABLE`).
+    4. **Шлюз SMS / push** — отправка уведомлений пассажирам на номер телефона из посадочного талона при задержке рейса и выдаче услуг (симуляция сбоя `503 SMS_GATEWAY_UNAVAILABLE`).
+    5. **Служебные эндпоинты** — состояние сервиса (`/health`), журнал входящих HTTP-запросов (`/api/logs`) и сброс синтетических данных (`/api/reset`).
+
+    Интерактивная документация (`/docs`, `/redoc`, `/openapi.json`) защищена HTTP Basic Auth (`SWAGGER_ENABLED`, `SWAGGER_USER`, `SWAGGER_PASSWORD`).
+
+servers:
+  - url: http://127.0.0.1:8081
+    description: Локальный сервер эмуляторов
+  - url: http://emulators:8081
+    description: Внутренний адрес в сети Docker Compose (используется SkyCare Backend)
+
+tags:
+  - name: Отели (PMS API)
+    description: Синтетический каталог отелей-партнёров, бронирование и отмена номеров
+  - name: Трансферы (API)
+    description: Синтетические рейсы трансферных шаттлов, запись и отмена пассажиров
+  - name: Камера хранения / Багаж (API)
+    description: Синтетические ячейки камеры хранения, приём и выдача багажа
+  - name: Шлюз SMS / push
+    description: Отправка SMS/push-уведомлений пассажирам и симуляция недоступности шлюза
+  - name: Служебные
+    description: Healthcheck, журнал входящих HTTP-запросов и сброс состояния
+
+paths:
+  # ==========================================================================
+  # Отели (PMS API)
+  # ==========================================================================
+  /api/hotels:
+    get:
+      tags: [Отели (PMS API)]
+      operationId: listHotels
+      summary: Список отелей-партнёров и бронирований
+      description: Возвращает флаг симуляции сбоя, список отелей (с рассчитанным `free_rooms`) и активных/отменённых бронирований.
+      parameters:
+        - name: airport_iata
+          in: query
+          description: Фильтр по коду аэропорта IATA (например `LED`, `DME`, `OVB`)
+          schema:
+            type: string
+            example: LED
+      responses:
+        '200':
+          description: Снимок состояния отелей и бронирований
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HotelSnapshot'
+    post:
+      tags: [Отели (PMS API)]
+      operationId: createHotel
+      summary: Добавить синтетический отель-партнёр
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HotelCreateRequest'
+      responses:
+        '200':
+          description: Отель успешно создан
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hotel'
+        '409':
+          description: Отель с таким `id` уже существует (`HOTEL_ALREADY_EXISTS`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/hotels/{hotel_id}:
+    patch:
+      tags: [Отели (PMS API)]
+      operationId: updateHotel
+      summary: Обновить параметры синтетического отеля
+      description: Позволяет на лету менять `total_rooms`, активность (`active`), адрес, контакты и привязку к аэропорту.
+      parameters:
+        - name: hotel_id
+          in: path
+          required: true
+          schema:
+            type: string
+            example: HT-01
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HotelUpdateRequest'
+      responses:
+        '200':
+          description: Отель обновлён
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hotel'
+        '404':
+          description: Отель не найден (`HOTEL_NOT_FOUND`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/hotels/settings:
+    put:
+      tags: [Отели (PMS API)]
+      operationId: updateHotelSettings
+      summary: Настройки симуляции сбоя PMS API отелей
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OutageSettingsRequest'
+      responses:
+        '200':
+          description: Настройки обновлены
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OutageSettingsResponse'
+
+  /api/hotels/bookings:
+    post:
+      tags: [Отели (PMS API)]
+      operationId: createHotelBooking
+      summary: Забронировать номер пассажиру в отеле-партнёре
+      description: Вызывается из `skycare-backend`. Подбирает активный отель со свободными номерами (с приоритетом по `airport_iata` или указанному `hotel_id`), уменьшает `free_rooms` и выдаёт код `BRN-...`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HotelBookingRequest'
+      responses:
+        '200':
+          description: Номер забронирован
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HotelBooking'
+        '404':
+          description: Указанный `hotel_id` не найден (`HOTEL_NOT_FOUND`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Нет свободных номеров (`NO_ROOMS_AVAILABLE`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: Симуляция недоступности PMS API (`HOTEL_API_UNAVAILABLE`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/hotels/bookings/{booking_id}/cancel:
+    post:
+      tags: [Отели (PMS API)]
+      operationId: cancelHotelBooking
+      summary: Отменить бронирование и освободить номер
+      parameters:
+        - name: booking_id
+          in: path
+          required: true
+          schema:
+            type: string
+            example: BRN-0001
+      responses:
+        '200':
+          description: Бронирование отменено, номер возвращён в квоту
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HotelBooking'
+        '404':
+          description: Бронирование не найдено (`BOOKING_NOT_FOUND`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  # ==========================================================================
+  # Трансферы (API)
+  # ==========================================================================
+  /api/transfers:
+    get:
+      tags: [Трансферы (API)]
+      operationId: listTransfers
+      summary: Список трансферных шаттлов и назначений пассажиров
+      parameters:
+        - name: airport_iata
+          in: query
+          description: Фильтр по коду аэропорта IATA (`LED`, `DME`, `OVB`)
+          schema:
+            type: string
+            example: LED
+        - name: direction
+          in: query
+          description: Направление шаттла
+          schema:
+            $ref: '#/components/schemas/TransferDirection'
+      responses:
+        '200':
+          description: Снимок состояния трансферов и назначений
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransferSnapshot'
+    post:
+      tags: [Трансферы (API)]
+      operationId: createTransfer
+      summary: Добавить синтетический трансферный шаттл
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TransferCreateRequest'
+      responses:
+        '200':
+          description: Шаттл успешно создан
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Transfer'
+        '409':
+          description: Трансфер с таким `id` уже существует (`TRANSFER_ALREADY_EXISTS`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/transfers/{transfer_id}:
+    patch:
+      tags: [Трансферы (API)]
+      operationId: updateTransfer
+      summary: Обновить параметры трансферного шаттла
+      parameters:
+        - name: transfer_id
+          in: path
+          required: true
+          schema:
+            type: string
+            example: TR-01
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TransferUpdateRequest'
+      responses:
+        '200':
+          description: Параметры шаттла обновлены
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Transfer'
+        '404':
+          description: Трансфер не найден (`TRANSFER_NOT_FOUND`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/transfers/settings:
+    put:
+      tags: [Трансферы (API)]
+      operationId: updateTransferSettings
+      summary: Настройки симуляции сбоя API трансферов
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OutageSettingsRequest'
+      responses:
+        '200':
+          description: Настройки обновлены
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OutageSettingsResponse'
+
+  /api/transfers/assignments:
+    post:
+      tags: [Трансферы (API)]
+      operationId: createTransferAssignment
+      summary: Записать пассажира на трансферный шаттл
+      description: Вызывается из `skycare-backend`. Подбирает доступный шаттл (`scheduled` или `boarding`) со свободными местами и выдаёт код `TRN-...`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TransferAssignmentRequest'
+      responses:
+        '200':
+          description: Пассажир записан на шаттл
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransferAssignment'
+        '404':
+          description: Указанный `transfer_id` не найден (`TRANSFER_NOT_FOUND`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Нет свободных мест в доступных шаттлах (`NO_SEATS_AVAILABLE`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: Симуляция недоступности API трансферов (`TRANSFER_API_UNAVAILABLE`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/transfers/assignments/{assignment_id}/cancel:
+    post:
+      tags: [Трансферы (API)]
+      operationId: cancelTransferAssignment
+      summary: Отменить запись на трансфер и освободить место
+      parameters:
+        - name: assignment_id
+          in: path
+          required: true
+          schema:
+            type: string
+            example: TRN-0001
+      responses:
+        '200':
+          description: Запись отменена, место освобождено
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransferAssignment'
+        '404':
+          description: Назначение не найдено (`ASSIGNMENT_NOT_FOUND`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  # ==========================================================================
+  # Камера хранения / Багаж (API)
+  # ==========================================================================
+  /api/baggage/cells:
+    get:
+      tags: [Камера хранения / Багаж (API)]
+      operationId: listBaggageCells
+      summary: Список ячеек камеры хранения и принятого багажа
+      parameters:
+        - name: airport_iata
+          in: query
+          description: Фильтр по коду аэропорта IATA (`LED`, `DME`, `OVB`)
+          schema:
+            type: string
+            example: LED
+      responses:
+        '200':
+          description: Снимок состояния ячеек и принятого багажа
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BaggageSnapshot'
+    post:
+      tags: [Камера хранения / Багаж (API)]
+      operationId: createBaggageCell
+      summary: Добавить синтетическую ячейку камеры хранения
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CellCreateRequest'
+      responses:
+        '200':
+          description: Ячейка успешно создана
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StorageCell'
+        '409':
+          description: Ячейка с таким `id` уже существует (`CELL_ALREADY_EXISTS`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/baggage/cells/{cell_id}:
+    patch:
+      tags: [Камера хранения / Багаж (API)]
+      operationId: updateBaggageCell
+      summary: Обновить параметры ячейки камеры хранения
+      description: Позволяет изменить максимальный вес, расположение или перевести свободную ячейку между `available` и `maintenance`.
+      parameters:
+        - name: cell_id
+          in: path
+          required: true
+          schema:
+            type: string
+            example: CELL-01
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CellUpdateRequest'
+      responses:
+        '200':
+          description: Ячейка обновлена
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StorageCell'
+        '404':
+          description: Ячейка не найдена (`CELL_NOT_FOUND`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Ячейка занята багажом, сначала освободите её (`CELL_OCCUPIED`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/baggage/settings:
+    put:
+      tags: [Камера хранения / Багаж (API)]
+      operationId: updateBaggageSettings
+      summary: Настройки симуляции сбоя API камеры хранения
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OutageSettingsRequest'
+      responses:
+        '200':
+          description: Настройки обновлены
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OutageSettingsResponse'
+
+  /api/baggage/store:
+    post:
+      tags: [Камера хранения / Багаж (API)]
+      operationId: storeBaggage
+      summary: Принять багаж пассажира в камеру хранения
+      description: Вызывается из `skycare-backend`. Подбирает свободную ячейку (`available`) с достаточным `max_weight_kg`, переводит её в `occupied` и выдаёт код `LCK-...`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BaggageStoreRequest'
+      responses:
+        '200':
+          description: Багаж принят на хранение
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StoredBaggageItem'
+        '404':
+          description: Указанная `cell_id` не найдена (`CELL_NOT_FOUND`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Нет свободных ячеек подходящей вместимости (`NO_CELLS_AVAILABLE`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: Симуляция недоступности API камеры хранения (`BAGGAGE_API_UNAVAILABLE`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/baggage/store/{storage_id}/release:
+    post:
+      tags: [Камера хранения / Багаж (API)]
+      operationId: releaseBaggage
+      summary: Выдать багаж и освободить ячейку
+      parameters:
+        - name: storage_id
+          in: path
+          required: true
+          schema:
+            type: string
+            example: LCK-0001
+      responses:
+        '200':
+          description: Багаж выдан (`status = returned`), ячейка переведена в `available`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StoredBaggageItem'
+        '404':
+          description: Запись хранения не найдена (`STORAGE_NOT_FOUND`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  # ==========================================================================
+  # Шлюз SMS / push
+  # ==========================================================================
+  /api/notifications:
+    get:
+      tags: [Шлюз SMS / push]
+      operationId: listNotifications
+      summary: Список отправленных SMS / push уведомлений
+      description: Возвращает флаг симуляции сбоя, количество и последние 100 отправленных уведомлений (новые сверху).
+      responses:
+        '200':
+          description: Снимок шлюза уведомлений
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationSnapshot'
+
+  /api/notifications/send:
+    post:
+      tags: [Шлюз SMS / push]
+      operationId: sendNotification
+      summary: Отправить уведомление пассажиру (SMS / push)
+      description: Вызывается из `skycare-backend` (`NotificationListener`) при задержке рейса и выдаче услуг; адресат берётся из номера телефона в посадочном талоне.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SendNotificationRequest'
+      responses:
+        '200':
+          description: Уведомление принято и доставлено (`NTF-...`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationEntry'
+        '503':
+          description: Симуляция недоступности шлюза (`SMS_GATEWAY_UNAVAILABLE`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/notifications/settings:
+    put:
+      tags: [Шлюз SMS / push]
+      operationId: updateNotificationSettings
+      summary: Настройки симуляции сбоя шлюза SMS / push
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OutageSettingsRequest'
+      responses:
+        '200':
+          description: Настройки обновлены
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OutageSettingsResponse'
+
+  # ==========================================================================
+  # Служебные
+  # ==========================================================================
+  /health:
+    get:
+      tags: [Служебные]
+      operationId: emulatorHealth
+      summary: Проверка доступности сервиса эмуляторов
+      responses:
+        '200':
+          description: Сервис работает
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+                  version: { type: string, example: 1.4.0 }
+                  emulators:
+                    type: array
+                    items: { type: string }
+                    example: [dcs, hotels, transfers, baggage, notifications]
+
+  /api/logs:
+    get:
+      tags: [Служебные]
+      operationId: listEmulatorLogs
+      summary: Журнал входящих HTTP-запросов
+      parameters:
+        - name: system
+          in: query
+          schema:
+            type: string
+            enum: [dcs, hotels, transfers, baggage, notifications]
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 100
+            minimum: 1
+            maximum: 200
+      responses:
+        '200':
+          description: Список записей HTTP-журнала
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/HttpLogEntry'
+    delete:
+      tags: [Служебные]
+      operationId: clearEmulatorLogs
+      summary: Очистить журнал HTTP-запросов
+      responses:
+        '200':
+          description: Журнал очищен
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: cleared }
+
+  /api/reset:
+    post:
+      tags: [Служебные]
+      operationId: resetEmulators
+      summary: Сбросить синтетические данные отелей, трансферов, багажа и журнал к исходным значениям
+      responses:
+        '200':
+          description: Состояние эмуляторов сброшено
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: reset }
+
+components:
+  schemas:
+    # --- Общие ---
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              example: NO_ROOMS_AVAILABLE
+            message:
+              type: string
+              example: Нет свободных номеров в доступных отелях-партнёрах
+            details:
+              type: object
+              additionalProperties: true
+
+    OutageSettingsRequest:
+      type: object
+      required: [simulate_unavailable]
+      properties:
+        simulate_unavailable:
+          type: boolean
+          default: false
+          description: Если `true`, запросы бронирования/назначения/хранения возвращают `503`
+
+    OutageSettingsResponse:
+      type: object
+      required: [simulate_unavailable]
+      properties:
+        simulate_unavailable:
+          type: boolean
+          example: false
+
+    HttpLogEntry:
+      type: object
+      properties:
+        id: { type: integer, example: 12 }
+        timestamp: { type: string, format: date-time, example: '2026-12-18T14:20:05' }
+        system: { type: string, enum: [dcs, hotels, transfers, baggage, notifications] }
+        method: { type: string, example: POST }
+        path: { type: string, example: /api/hotels/bookings }
+        status_code: { type: integer, example: 200 }
+        duration_ms: { type: number, example: 1.4 }
+
+    # --- Отели ---
+    Hotel:
+      type: object
+      required: [id, name, address, city, airport_iata, total_rooms, occupied_rooms, free_rooms, active]
+      properties:
+        id: { type: string, example: HT-01 }
+        name: { type: string, example: Аэро Плаза }
+        address: { type: string, example: 'Пулковское ш., 41' }
+        city: { type: string, example: Санкт-Петербург }
+        airport_iata: { type: string, example: LED }
+        total_rooms: { type: integer, minimum: 0, example: 40 }
+        occupied_rooms: { type: integer, minimum: 0, example: 1 }
+        free_rooms: { type: integer, minimum: 0, example: 39 }
+        contact_phone: { type: string, example: '+7 (812) 555-01-01' }
+        contact_email: { type: string, example: booking@aeroplaza-led.ru }
+        partner_name: { type: string, example: 'ООО «Аэро Плаза»' }
+        active: { type: boolean, example: true }
+
+    HotelCreateRequest:
+      type: object
+      required: [name]
+      properties:
+        id: { type: string, nullable: true, example: HT-04 }
+        name: { type: string, minLength: 1, example: Тест Плаза }
+        address: { type: string, default: '', example: 'Пулковское ш., 50' }
+        city: { type: string, default: '', example: Санкт-Петербург }
+        airport_iata: { type: string, minLength: 2, maxLength: 5, default: LED, example: LED }
+        total_rooms: { type: integer, minimum: 0, default: 20, example: 20 }
+        contact_phone: { type: string, default: '', example: '+7 (812) 555-01-99' }
+        contact_email: { type: string, default: '', example: booking@hotel.ru }
+        partner_name: { type: string, default: '', example: 'ООО «Отель Партнёр»' }
+        active: { type: boolean, default: true }
+
+    HotelUpdateRequest:
+      type: object
+      properties:
+        name: { type: string, minLength: 1 }
+        address: { type: string }
+        city: { type: string }
+        airport_iata: { type: string, minLength: 2, maxLength: 5 }
+        total_rooms: { type: integer, minimum: 0 }
+        contact_phone: { type: string }
+        contact_email: { type: string }
+        partner_name: { type: string }
+        active: { type: boolean }
+
+    HotelBookingRequest:
+      type: object
+      required: [passenger_name]
+      properties:
+        hotel_id: { type: string, nullable: true, example: HT-01 }
+        airport_iata: { type: string, nullable: true, example: LED }
+        passenger_name: { type: string, minLength: 1, example: IVANOV IVAN }
+        flight_number: { type: string, nullable: true, example: S71042 }
+        pnr: { type: string, nullable: true, example: ABC123 }
+        check_in: { type: string, format: date, nullable: true, example: '2026-12-18' }
+        check_out: { type: string, format: date, nullable: true, example: '2026-12-19' }
+
+    HotelBooking:
+      type: object
+      required: [booking_id, hotel_id, hotel_name, address, city, airport_iata, passenger_name, check_in, check_out, status]
+      properties:
+        booking_id: { type: string, example: BRN-0001 }
+        hotel_id: { type: string, example: HT-01 }
+        hotel_name: { type: string, example: Аэро Плаза }
+        address: { type: string, example: 'Пулковское ш., 41' }
+        city: { type: string, example: Санкт-Петербург }
+        airport_iata: { type: string, example: LED }
+        passenger_name: { type: string, example: IVANOV IVAN }
+        flight_number: { type: string, nullable: true, example: S71042 }
+        pnr: { type: string, nullable: true, example: ABC123 }
+        check_in: { type: string, format: date, example: '2026-12-18' }
+        check_out: { type: string, format: date, example: '2026-12-19' }
+        status: { type: string, enum: [booked, cancelled], example: booked }
+        created_at: { type: string, format: date-time, example: '2026-12-18T14:20:05' }
+
+    HotelSnapshot:
+      type: object
+      required: [simulate_unavailable, hotels, bookings]
+      properties:
+        simulate_unavailable: { type: boolean, example: false }
+        hotels:
+          type: array
+          items:
+            $ref: '#/components/schemas/Hotel'
+        bookings:
+          type: array
+          items:
+            $ref: '#/components/schemas/HotelBooking'
+
+    # --- Трансферы ---
+    TransferDirection:
+      type: string
+      enum: [to_hotel, to_airport]
+
+    TransferStatus:
+      type: string
+      enum: [scheduled, boarding, departed, completed, cancelled]
+
+    Transfer:
+      type: object
+      required: [id, airport_iata, direction, departure_location, arrival_location, departure_time, vehicle_number, capacity, assigned_count, free_seats, status]
+      properties:
+        id: { type: string, example: TR-01 }
+        airport_iata: { type: string, example: LED }
+        direction:
+          $ref: '#/components/schemas/TransferDirection'
+        departure_location: { type: string, example: 'Пулково, Терминал 1 (Выход 3)' }
+        arrival_location: { type: string, example: 'Отель «Аэро Плаза»' }
+        departure_time: { type: string, example: '00:30' }
+        vehicle_number: { type: string, example: А101АА78 }
+        capacity: { type: integer, minimum: 0, example: 18 }
+        assigned_count: { type: integer, minimum: 0, example: 1 }
+        free_seats: { type: integer, minimum: 0, example: 17 }
+        status:
+          $ref: '#/components/schemas/TransferStatus'
+
+    TransferCreateRequest:
+      type: object
+      required: [vehicle_number]
+      properties:
+        id: { type: string, nullable: true, example: TR-05 }
+        airport_iata: { type: string, minLength: 2, maxLength: 5, default: LED, example: LED }
+        direction:
+          $ref: '#/components/schemas/TransferDirection'
+        departure_location: { type: string, default: '', example: 'Пулково, Терминал 1 (Выход 3)' }
+        arrival_location: { type: string, default: '', example: 'Отель «Аэро Плаза»' }
+        departure_time: { type: string, default: '01:00', example: '01:00' }
+        vehicle_number: { type: string, minLength: 1, example: Т999ТТ78 }
+        capacity: { type: integer, minimum: 0, default: 18, example: 12 }
+        status:
+          $ref: '#/components/schemas/TransferStatus'
+
+    TransferUpdateRequest:
+      type: object
+      properties:
+        airport_iata: { type: string, minLength: 2, maxLength: 5 }
+        direction:
+          $ref: '#/components/schemas/TransferDirection'
+        departure_location: { type: string }
+        arrival_location: { type: string }
+        departure_time: { type: string }
+        vehicle_number: { type: string, minLength: 1 }
+        capacity: { type: integer, minimum: 0 }
+        status:
+          $ref: '#/components/schemas/TransferStatus'
+
+    TransferAssignmentRequest:
+      type: object
+      required: [passenger_name]
+      properties:
+        transfer_id: { type: string, nullable: true, example: TR-01 }
+        airport_iata: { type: string, nullable: true, example: LED }
+        direction:
+          allOf:
+            - $ref: '#/components/schemas/TransferDirection'
+          nullable: true
+        passenger_name: { type: string, minLength: 1, example: IVANOV IVAN }
+        flight_number: { type: string, nullable: true, example: S71042 }
+        pnr: { type: string, nullable: true, example: ABC123 }
+
+    TransferAssignment:
+      type: object
+      required: [assignment_id, transfer_id, airport_iata, vehicle_number, departure_location, arrival_location, route, departure_time, direction, passenger_name, status]
+      properties:
+        assignment_id: { type: string, example: TRN-0001 }
+        transfer_id: { type: string, example: TR-01 }
+        airport_iata: { type: string, example: LED }
+        vehicle_number: { type: string, example: А101АА78 }
+        departure_location: { type: string, example: 'Пулково, Терминал 1 (Выход 3)' }
+        arrival_location: { type: string, example: 'Отель «Аэро Плаза»' }
+        route: { type: string, example: 'Пулково, Терминал 1 (Выход 3) → Отель «Аэро Плаза»' }
+        departure_time: { type: string, example: '00:30' }
+        direction:
+          $ref: '#/components/schemas/TransferDirection'
+        passenger_name: { type: string, example: IVANOV IVAN }
+        flight_number: { type: string, nullable: true, example: S71042 }
+        pnr: { type: string, nullable: true, example: ABC123 }
+        status: { type: string, enum: [assigned, cancelled], example: assigned }
+        created_at: { type: string, format: date-time, example: '2026-12-18T14:20:06' }
+
+    TransferSnapshot:
+      type: object
+      required: [simulate_unavailable, transfers, assignments]
+      properties:
+        simulate_unavailable: { type: boolean, example: false }
+        transfers:
+          type: array
+          items:
+            $ref: '#/components/schemas/Transfer'
+        assignments:
+          type: array
+          items:
+            $ref: '#/components/schemas/TransferAssignment'
+
+    # --- Багаж / Камера хранения ---
+    CellStatus:
+      type: string
+      enum: [available, occupied, maintenance]
+
+    CellAdminStatus:
+      type: string
+      enum: [available, maintenance]
+
+    StorageCell:
+      type: object
+      required: [id, cell_number, airport_iata, location, max_weight_kg, status]
+      properties:
+        id: { type: string, example: CELL-01 }
+        cell_number: { type: string, example: A-01 }
+        airport_iata: { type: string, example: LED }
+        location: { type: string, example: 'Пулково, Терминал 1, Зал А' }
+        max_weight_kg: { type: number, format: double, example: 30.0 }
+        status:
+          $ref: '#/components/schemas/CellStatus'
+        occupant_name: { type: string, nullable: true, example: IVANOV IVAN }
+        baggage_tag: { type: string, nullable: true, example: S7-BAG-0001 }
+
+    CellCreateRequest:
+      type: object
+      required: [cell_number]
+      properties:
+        id: { type: string, nullable: true, example: CELL-07 }
+        cell_number: { type: string, minLength: 1, example: Z-99 }
+        airport_iata: { type: string, minLength: 2, maxLength: 5, default: LED, example: LED }
+        location: { type: string, default: '', example: 'Пулково, Терминал 1, Зал А' }
+        max_weight_kg: { type: number, format: double, exclusiveMinimum: true, minimum: 0, default: 30.0, example: 45.0 }
+        status:
+          $ref: '#/components/schemas/CellAdminStatus'
+
+    CellUpdateRequest:
+      type: object
+      properties:
+        cell_number: { type: string, minLength: 1 }
+        airport_iata: { type: string, minLength: 2, maxLength: 5 }
+        location: { type: string }
+        max_weight_kg: { type: number, format: double, exclusiveMinimum: true, minimum: 0 }
+        status:
+          $ref: '#/components/schemas/CellAdminStatus'
+
+    BaggageStoreRequest:
+      type: object
+      required: [passenger_name]
+      properties:
+        cell_id: { type: string, nullable: true, example: CELL-01 }
+        airport_iata: { type: string, nullable: true, example: LED }
+        passenger_name: { type: string, minLength: 1, example: IVANOV IVAN }
+        flight_number: { type: string, nullable: true, example: S71042 }
+        pnr: { type: string, nullable: true, example: ABC123 }
+        baggage_tag: { type: string, nullable: true, example: S7-BAG-0001 }
+        weight_kg: { type: number, format: double, nullable: true, exclusiveMinimum: true, minimum: 0, example: 18.0 }
+        baggage_type: { type: string, nullable: true, default: checked, example: checked }
+
+    StoredBaggageItem:
+      type: object
+      required: [storage_id, cell_id, cell_number, airport_iata, location, baggage_tag, weight_kg, baggage_type, passenger_name, status, checked_in_at]
+      properties:
+        storage_id: { type: string, example: LCK-0001 }
+        cell_id: { type: string, example: CELL-01 }
+        cell_number: { type: string, example: A-01 }
+        airport_iata: { type: string, example: LED }
+        location: { type: string, example: 'Пулково, Терминал 1, Зал А' }
+        baggage_tag: { type: string, example: S7-BAG-0001 }
+        weight_kg: { type: number, format: double, example: 18.0 }
+        baggage_type: { type: string, example: checked }
+        passenger_name: { type: string, example: IVANOV IVAN }
+        flight_number: { type: string, nullable: true, example: S71042 }
+        pnr: { type: string, nullable: true, example: ABC123 }
+        status: { type: string, enum: [stored, returned], example: stored }
+        checked_in_at: { type: string, format: date-time, example: '2026-12-18T14:20:07' }
+        released_at: { type: string, format: date-time, nullable: true, example: '2026-12-18T20:10:00' }
+
+    BaggageSnapshot:
+      type: object
+      required: [simulate_unavailable, cells, stored_items]
+      properties:
+        simulate_unavailable: { type: boolean, example: false }
+        cells:
+          type: array
+          items:
+            $ref: '#/components/schemas/StorageCell'
+        stored_items:
+          type: array
+          items:
+            $ref: '#/components/schemas/StoredBaggageItem'
+
+    # --- Шлюз SMS / push ---
+    NotificationChannel:
+      type: string
+      enum: [sms, push]
+
+    SendNotificationRequest:
+      type: object
+      required: [recipient, message]
+      properties:
+        channel:
+          $ref: '#/components/schemas/NotificationChannel'
+        recipient: { type: string, minLength: 1, example: '+79991234567' }
+        message: { type: string, minLength: 1, example: 'Ваш рейс S71042 задержан. Оформите отель и трансфер в SkyCare.' }
+        flight_number: { type: string, nullable: true, example: S71042 }
+        case_id: { type: string, nullable: true, example: CASE-0001 }
+
+    NotificationEntry:
+      type: object
+      required: [id, channel, recipient, message, status, sent_at]
+      properties:
+        id: { type: string, example: NTF-0001 }
+        channel:
+          $ref: '#/components/schemas/NotificationChannel'
+        recipient: { type: string, example: '+79991234567' }
+        message: { type: string, example: 'Ваш рейс S71042 задержан. Оформите отель и трансфер в SkyCare.' }
+        flight_number: { type: string, nullable: true, example: S71042 }
+        case_id: { type: string, nullable: true, example: CASE-0001 }
+        status: { type: string, enum: [delivered], example: delivered }
+        sent_at: { type: string, format: date-time, example: '2026-12-18T14:20:08' }
+
+    NotificationSnapshot:
+      type: object
+      required: [simulate_unavailable, count, items]
+      properties:
+        simulate_unavailable: { type: boolean, example: false }
+        count: { type: integer, example: 1 }
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/NotificationEntry'
