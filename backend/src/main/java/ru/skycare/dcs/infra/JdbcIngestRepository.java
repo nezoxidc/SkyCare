@@ -8,7 +8,9 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 import org.springframework.jdbc.core.JdbcTemplate;
 import ru.skycare.dcs.domain.DcsPassenger;
@@ -20,12 +22,14 @@ import ru.skycare.dcs.domain.IngestStats;
 import ru.skycare.dcs.domain.StoredCheckIn;
 
 /**
- * Реализация хранилища DCS-данных поверх новой 10-табличной схемы PostgreSQL (data.passes, data.flights).
+ * Реализация хранилища DCS-данных поверх 9-табличной схемы PostgreSQL (data.passes, data.flights).
  * При приёме события регистрации из DCS поле scanned_at остаётся NULL (заполняется при скане пассажиром).
  */
 public class JdbcIngestRepository implements IngestRepository {
     private final JdbcTemplate jdbc;
     private final AtomicReference<LocalDateTime> lastIngestedAt = new AtomicReference<>();
+    private final Map<String, Long> eventIdToPassId = new ConcurrentHashMap<>();
+    private final Map<Long, String> passIdToEventId = new ConcurrentHashMap<>();
 
     public JdbcIngestRepository(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
@@ -42,34 +46,46 @@ public class JdbcIngestRepository implements IngestRepository {
 
     @Override
     public Optional<StoredCheckIn> insertCheckInIfAbsent(long flightId, IngestCheckIn c) {
+        String eventId = c.eventId() == null ? "" : c.eventId().trim();
+        if (!eventId.isEmpty() && eventIdToPassId.containsKey(eventId)) {
+            return Optional.empty();
+        }
+
         IngestPassenger p = c.passenger();
         String fullName = buildFullName(p);
         String phone = (p != null && p.phone() != null && !p.phone().isBlank())
                 ? p.phone().trim()
                 : null;
+        String barcode = (c.barcode() != null && !c.barcode().isBlank())
+                ? c.barcode().trim()
+                : null;
 
         String sql = """
                 INSERT INTO data.passes
-                  (flight_id, event_id, pnr, full_name, phone, seat_number, barcode, scanned_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, NULL)
+                  (flight_id, pnr, full_name, phone, seat_number, barcode, scanned_at)
+                VALUES (?, ?, ?, ?, ?, ?, NULL)
                 ON CONFLICT DO NOTHING
                 RETURNING id
                 """;
         List<Long> ids = jdbc.query(sql,
                 (rs, rowNum) -> rs.getLong("id"),
                 flightId,
-                c.eventId(),
                 norm(c.pnr()),
                 fullName,
                 phone,
                 norm(c.seat()),
-                c.barcode());
+                barcode);
         if (ids.isEmpty()) {
             return Optional.empty();
         }
+        long passId = ids.get(0);
+        if (!eventId.isEmpty()) {
+            eventIdToPassId.put(eventId, passId);
+            passIdToEventId.put(passId, eventId);
+        }
         LocalDateTime now = LocalDateTime.now();
         lastIngestedAt.set(now);
-        return findStoredById(ids.get(0), c, now);
+        return findStoredById(passId, c, now);
     }
 
     @Override
@@ -120,7 +136,6 @@ public class JdbcIngestRepository implements IngestRepository {
     public List<StoredCheckIn> latestCheckIns(int limit) {
         String sql = """
                 SELECT p.id,
-                       COALESCE(p.event_id, 'PASS-' || p.id) AS event_id,
                        p.flight_id,
                        f.flight_number,
                        (f.scheduled_departure AT TIME ZONE 'UTC')::date AS flight_date,
@@ -170,7 +185,6 @@ public class JdbcIngestRepository implements IngestRepository {
     private Optional<StoredCheckIn> findStoredById(long id, IngestCheckIn source, LocalDateTime receivedAt) {
         String sql = """
                 SELECT p.id,
-                       COALESCE(p.event_id, 'PASS-' || p.id) AS event_id,
                        p.flight_id,
                        f.flight_number,
                        (f.scheduled_departure AT TIME ZONE 'UTC')::date AS flight_date,
@@ -207,9 +221,12 @@ public class JdbcIngestRepository implements IngestRepository {
                 rs.getString("phone"));
     }
 
-    private static StoredCheckIn mapStoredCheckIn(ResultSet rs, IngestCheckIn source, LocalDateTime receivedAt)
+    private StoredCheckIn mapStoredCheckIn(ResultSet rs, IngestCheckIn source, LocalDateTime receivedAt)
             throws SQLException {
         long passId = rs.getLong("id");
+        String eventId = (source != null && source.eventId() != null && !source.eventId().isBlank())
+                ? source.eventId().trim()
+                : passIdToEventId.getOrDefault(passId, "PASS-" + passId);
         Timestamp scannedTs = rs.getTimestamp("scanned_utc");
         Timestamp schedTs = rs.getTimestamp("sched_utc");
         LocalDateTime fallbackTs = scannedTs != null
@@ -222,7 +239,7 @@ public class JdbcIngestRepository implements IngestRepository {
         IngestPassenger pax = source != null ? source.passenger() : null;
         return new StoredCheckIn(
                 passId,
-                rs.getString("event_id"),
+                eventId,
                 rs.getLong("flight_id"),
                 passId,
                 rs.getString("flight_number"),

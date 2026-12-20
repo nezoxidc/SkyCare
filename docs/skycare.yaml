@@ -1,0 +1,1348 @@
+openapi: 3.0.3
+
+info:
+  title: SkyCare Backend API
+  version: 0.3.0-mvp
+  description: |-
+    OpenAPI-спецификация основного бэкенда SkyCare (Java 21 / Spring Boot 3.3.5, порт `8080`, БД PostgreSQL 16 — 9 таблиц в схемах `dictionaries` и `data`).
+
+    ### Схема БД (9 таблиц)
+    - **`dictionaries`**: `airlines`, `airports`, `users`, `hotels` (акт бронирования отеля, привязан к `data.passes` через `pass_id`).
+    - **`data`**: `flights`, `delays`, `passes` (облегчённый посадочный талон: `flight_id`, `pnr`, `full_name`, `phone`, `seat_number`, `barcode`, `scanned_at`), `transfers` (акт трансфера через `pass_id`), `baggage` (акт хранения багажа через `pass_id`, без таблицы `dictionaries.cells`).
+
+    ### Архитектура и потоки данных
+    - **Поставщик данных DCS (`dcs_provider` / `X-Api-Key`)** — загружает расписание рейсов (`POST /api/v1/flights`, `POST /api/v1/flights/import`) и передаёт посадочные талоны (с номером телефона пассажира в BCBP `TEL:+...`) в `/api/v1/integrations/dcs/check-ins` с защитой от дублей (`409 DUPLICATE_CHECK_IN`).
+    - **Сотрудник авиакомпании (`airline_staff`)** — просматривает 12-часовое табло вылетов (`GET /api/v1/flights`) и фиксирует/изменяет задержки рейсов (`PATCH /api/v1/flights/{flightId}/delay`). Загрузка расписания сотрудником авиакомпании запрещена (`403 FORBIDDEN`).
+    - **Администратор (`admin`)** — просматривает табло рейсов, операционную сводку (`/api/v1/reports/operations`), агрегированный отчёт (`/api/v1/reports/summary`) и журнал событий (`/api/v1/journal`).
+    - **Пассажир / Терминал (`passenger_terminal` + `case_token`)** — сканирует штрихкод посадочного (`POST /api/v1/scan`), получает расчёт прав по ФАП-82 п. 99 (день ≥ 8 ч / ночь ≥ 6 ч — отель и трансфер; ≥ 2 ч — хранение багажа) и оформляет услуги. При оформлении SkyCare обращается к внешним API партнёров (отели, трансферы, камера хранения), записывает сервисные акты в `dictionaries.hotels`, `data.transfers`, `data.baggage` (по `pass_id`) и отправляет SMS-уведомления на номер телефона из посадочного талона.
+
+    ### Аутентификация
+    - `Authorization: Bearer <token>` — для пользователей (`airline_staff`, `admin`, `passenger_terminal`, `dcs_provider`) и обращений пассажиров (`case_token`).
+    - `X-Api-Key: <key>` — ключ для интеграции DCS (`/api/v1/flights`, `/api/v1/flights/import`, `/api/v1/integrations/dcs/*`).
+    - Все JSON-поля сериализуются в `snake_case`, перечисления — в нижнем регистре (`hotel`, `delayed`, `issued` и т.д.).
+
+servers:
+  - url: http://127.0.0.1:8080
+    description: Локальный сервер SkyCare Backend
+  - url: http://127.0.0.1:8082
+    description: Через Nginx-прокси фронтенда (`/api/*`)
+
+tags:
+  - name: Служебные
+    description: Состояние сервиса, подключение к PostgreSQL и правила ФАП-82
+  - name: Авторизация
+    description: Вход по логину/паролю и профиль текущего пользователя
+  - name: Пассажир и терминал
+    description: Разбор BCBP, сканирование талона, просмотр обращения и заказ/отказ от услуг
+  - name: Авиакомпания
+    description: Просмотр 12-часового табло, ввод задержек (строго `airline_staff`), журнал и отчёты
+  - name: Интеграция с DCS
+    description: Загрузка расписания рейсов (`X-Api-Key` / `dcs_provider`), приём потока регистраций пассажиров (посадочных талонов) и статистика БД
+
+paths:
+  # ==========================================================================
+  # Служебные
+  # ==========================================================================
+  /health:
+    get:
+      tags: [Служебные]
+      operationId: health
+      summary: Состояние сервиса
+      description: Открытый метод. Возвращает версию сервиса и режим хранилища (`postgresql (9/9 tables)` или `in-memory`).
+      responses:
+        '200':
+          description: Сервис активен
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+
+  /api/v1/health:
+    get:
+      tags: [Служебные]
+      operationId: apiHealth
+      summary: Состояние сервиса (алиас `/health`)
+      description: Открытый метод, идентичный `GET /health`.
+      responses:
+        '200':
+          description: Сервис активен
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+
+  /health/db:
+    get:
+      tags: [Служебные]
+      operationId: healthDb
+      summary: Состояние PostgreSQL
+      description: Проверяет подключение к PostgreSQL и наличие всех 9 таблиц схем `dictionaries` (`airlines`, `airports`, `users`, `hotels`) и `data` (`flights`, `delays`, `passes`, `transfers`, `baggage`).
+      responses:
+        '200':
+          description: БД доступна и содержит все 9 таблиц
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+        '503':
+          description: БД недоступна или неполная схема
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+
+  /api/v1/rules:
+    get:
+      tags: [Служебные]
+      operationId: getRules
+      summary: Пороги ФАП-82 п. 99
+      description: Открытый метод. Возвращает действующие пороги ожидания для отеля, трансфера и хранения багажа.
+      responses:
+        '200':
+          description: Параметры правил ФАП-82
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RulesResponse'
+
+  # ==========================================================================
+  # Авторизация
+  # ==========================================================================
+  /api/v1/auth/login:
+    post:
+      tags: [Авторизация]
+      operationId: login
+      summary: Вход в систему
+      description: Открытый метод. Выдаёт Bearer-токен для ролей `airline_staff`, `admin`, `passenger_terminal`, `dcs_provider`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Успешная авторизация
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+        '400':
+          description: Ошибка валидации полей (`BAD_REQUEST`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: Неверный логин или пароль (`UNAUTHORIZED`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/auth/me:
+    get:
+      tags: [Авторизация]
+      operationId: currentUser
+      summary: Текущий авторизованный пользователь
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Данные текущего пользователя
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MeResponse'
+        '401':
+          description: Отсутствует или недействителен токен (`UNAUTHORIZED`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  # ==========================================================================
+  # Пассажир и терминал
+  # ==========================================================================
+  /api/v1/boarding-passes/parse:
+    post:
+      tags: [Пассажир и терминал]
+      operationId: parseBoardingPass
+      summary: Разбор штрихкода IATA BCBP без создания обращения
+      description: Доступно ролям `passenger_terminal` (и `admin`). Извлекает ФИО, `pnr`, маршрут, рейс, дату, место и телефон `TEL:+...`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ParseRequest'
+      responses:
+        '200':
+          description: Разобранные поля посадочного талона
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BoardingPassResponse'
+        '401':
+          description: Требуется авторизация (`UNAUTHORIZED`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Некорректный формат BCBP (`BCBP_INVALID`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/scan:
+    post:
+      tags: [Пассажир и терминал]
+      operationId: scanBoardingPass
+      summary: Скан талона — открыть обращение и рассчитать права
+      description: |-
+        Проверяет наличие пассажира в DCS (`data.passes`), находит рейс, рассчитывает права по ФАП-82 и фиксирует `scanned_at` в БД.
+        Повторный скан того же талона возвращает то же обращение с новым `case_token` (прежний аннулируется).
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ScanRequest'
+      responses:
+        '200':
+          description: Обращение открыто (содержит `case_token`, права и услуги)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CaseResponse'
+        '400':
+          description: Пустой штрихкод (`BAD_REQUEST`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Рейс или пассажир не найдены (`FLIGHT_NOT_FOUND`, `PASSENGER_NOT_IN_DCS`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Некорректный штрихкод BCBP (`BCBP_INVALID`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/cases/{caseId}:
+    get:
+      tags: [Пассажир и терминал]
+      operationId: getCase
+      summary: Получить обращение пассажира
+      description: Доступно по `case_token` этого обращения либо пользователю с ролью `airline_staff` / `admin`. Права пересчитываются актуально по текущей задержке.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: caseId
+          in: path
+          required: true
+          schema:
+            type: string
+            example: CASE-0001
+      responses:
+        '200':
+          description: Карточка обращения
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CaseResponse'
+        '401':
+          description: Требуется авторизация (`UNAUTHORIZED`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Чужое обращение (`FORBIDDEN`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Обращение не найдено (`CASE_NOT_FOUND`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '410':
+          description: Срок действия обращения истёк (`CASE_EXPIRED`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/cases/{caseId}/services:
+    post:
+      tags: [Пассажир и терминал]
+      operationId: orderService
+      summary: Заказать одну услугу (отель, трансфер или багаж)
+      description: |-
+        Вызывает соответствующий API партнёра (отель / трансфер / камера хранения) и записывает сервисный акт в PostgreSQL (`dictionaries.hotels`, `data.transfers`, `data.baggage`, с привязкой к `data.passes` через `pass_id`).
+        Если квота исчерпана (`409`) или партнёр недоступен (`503`), возвращает услугу в статусе `manual_required` (`reason_code`: `NO_QUOTA` или `PARTNER_UNAVAILABLE`).
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: caseId
+          in: path
+          required: true
+          schema:
+            type: string
+            example: CASE-0001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OrderServiceRequest'
+      responses:
+        '200':
+          description: Услуга оформлена (или переведена в `manual_required`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServiceResponse'
+        '400':
+          description: Некорректный тип услуги (`BAD_REQUEST`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Услуга не положена или уже выдана (`NOT_ENTITLED`, `ALREADY_ISSUED`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/cases/{caseId}/services/issue-all:
+    post:
+      tags: [Пассажир и терминал]
+      operationId: issueAllServices
+      summary: Выдать все положенные по ФАП-82 услуги
+      description: Оформляет все положенные и ещё не выданные услуги одной операцией; повторный вызов идемпотентен и не создаёт дублей. Отправляет SMS-уведомления на телефон из посадочного.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: caseId
+          in: path
+          required: true
+          schema:
+            type: string
+            example: CASE-0001
+      responses:
+        '200':
+          description: Обновлённая карточка обращения со всеми выданными услугами
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CaseResponse'
+        '401':
+          description: Требуется авторизация (`UNAUTHORIZED`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Обращение не найдено (`CASE_NOT_FOUND`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/cases/{caseId}/services/{serviceId}:
+    delete:
+      tags: [Пассажир и терминал]
+      operationId: refuseService
+      summary: Отказаться от выданной услуги
+      description: Отменяет бронь у партнёра (освобождает номер/место/ячейку), обновляет PostgreSQL и переводит услугу в статус `cancelled` (`PASSENGER_REFUSED`).
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: caseId
+          in: path
+          required: true
+          schema:
+            type: string
+            example: CASE-0001
+        - name: serviceId
+          in: path
+          required: true
+          schema:
+            type: string
+            example: SRV-0001
+      responses:
+        '200':
+          description: Услуга снята, возвращена обновлённая карточка обращения
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CaseResponse'
+        '404':
+          description: Услуга не найдена (`SERVICE_NOT_FOUND`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Услуга уже отменена или оказана (`SERVICE_CANCELLED`, `ALREADY_REDEEMED`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  # ==========================================================================
+  # Авиакомпания (рейсы, задержки, отчёты, журнал)
+  # ==========================================================================
+  /api/v1/flights:
+    get:
+      tags: [Авиакомпания]
+      operationId: listFlights
+      summary: Табло ближайших рейсов (окно до 12 часов)
+      description: |-
+        Роли: `airline_staff`, `admin` (просмотр).
+        В режиме PostgreSQL возвращает только актуальные ближайшие рейсы (от `-2 ч` с учётом задержки до `+12 ч` от текущего времени UTC), сначала задержанные, затем по возрастанию `scheduled_departure`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: date
+          in: query
+          description: Фильтр по дате вылета (`ГГГГ-ММ-ДД`)
+          schema:
+            type: string
+            format: date
+        - name: status
+          in: query
+          description: Фильтр по статусу рейса
+          schema:
+            $ref: '#/components/schemas/FlightStatus'
+        - name: airport
+          in: query
+          description: Фильтр по коду аэропорта вылета или прилёта (IATA)
+          schema:
+            type: string
+            example: LED
+      responses:
+        '200':
+          description: Список ближайших рейсов
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/FlightResponse'
+        '401':
+          description: Требуется авторизация (`UNAUTHORIZED`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    post:
+      tags: [Интеграция с DCS]
+      operationId: createFlight
+      summary: Загрузить / добавить один рейс (DCS)
+      description: '**СТРОГО поставщик данных DCS (`X-Api-Key` или Bearer роли `dcs_provider`)**. Роли `airline_staff`, `admin` и `passenger_terminal` получают `403 FORBIDDEN`.'
+      security:
+        - dcsApiKey: []
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateFlightRequest'
+      responses:
+        '200':
+          description: Рейс создан или обновлён в `data.flights`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FlightResponse'
+        '400':
+          description: Ошибка валидации полей рейса (`BAD_REQUEST`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Недостаточно прав (`FORBIDDEN`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/flights/import:
+    post:
+      tags: [Интеграция с DCS]
+      operationId: importFlights
+      summary: Массовая загрузка расписания рейсов (DCS)
+      description: '**СТРОГО поставщик данных DCS (`X-Api-Key` или Bearer роли `dcs_provider`)**. Принимает пакет рейсов JSON и выполняет batch-upsert в `data.flights`. Роли `airline_staff` и `admin` получают `403 FORBIDDEN`.'
+      security:
+        - dcsApiKey: []
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ImportFlightsRequest'
+      responses:
+        '200':
+          description: Расписание импортировано
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportFlightsResponse'
+        '400':
+          description: Пустой или некорректный пакет рейсов (`BAD_REQUEST`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Недостаточно прав (`FORBIDDEN`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/flights/{flightId}:
+    get:
+      tags: [Авиакомпания]
+      operationId: getFlight
+      summary: Получить сведения о рейсе
+      description: 'Роли: `airline_staff`, `admin`.'
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: flightId
+          in: path
+          required: true
+          schema:
+            type: string
+            example: FL-12
+      responses:
+        '200':
+          description: Карточка рейса
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FlightResponse'
+        '404':
+          description: Рейс не найден (`FLIGHT_NOT_FOUND`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/flights/{flightId}/delay:
+    patch:
+      tags: [Авиакомпания]
+      operationId: updateFlightDelay
+      summary: Ввести фактическое время вылета (задержку)
+      description: |-
+        **СТРОГО роль `airline_staff`**. Записывает событие в `data.delays` (триггер `trg_delays_sync_flight` обновляет `data.flights.actual_departure` и `status`),
+        пересчитывает права пассажиров (снятие не оказанных услуг при сокращении задержки с причиной `DELAY_REDUCED`) и запускает SMS-рассылку пассажирам рейса.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: flightId
+          in: path
+          required: true
+          schema:
+            type: string
+            example: FL-12
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DelayRequest'
+      responses:
+        '200':
+          description: Задержка применена
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FlightResponse'
+        '403':
+          description: Недостаточно прав (`FORBIDDEN`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Рейс не найден (`FLIGHT_NOT_FOUND`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Фактическое время вылета раньше планового (`INVALID_DELAY`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/reports/summary:
+    get:
+      tags: [Авиакомпания]
+      operationId: reportSummary
+      summary: Краткая агрегированная сводка
+      description: 'Роли: `airline_staff`, `admin`. Возвращает количество задержанных рейсов, обращений, выданных и оказанных услуг по типам.'
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Агрегированная сводка
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SummaryResponse'
+
+  /api/v1/reports/operations:
+    get:
+      tags: [Авиакомпания]
+      operationId: reportOperations
+      summary: Операционная сводка партнёров и сервисных актов
+      description: |-
+        Роли: `airline_staff`, `admin`.
+        При включённом `SKYCARE_PARTNERS_URL` подтягивает актуальные синтетические каталоги из API отелей, трансферов и камеры хранения (`skycare-emulators`),
+        объединяет их с актами оказанных услуг из PostgreSQL (`dictionaries.hotels`, `data.transfers`, `data.baggage`, связанными с `data.passes` по `pass_id`) и возвращает сводку (при сбое партнёра 503 откатывается на БД; отдельной таблицы `dictionaries.cells` в БД нет).
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Операционная сводка по отелям, трансферам, ячейкам и багажу
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperationsSnapshot'
+
+  /api/v1/journal:
+    get:
+      tags: [Авиакомпания]
+      operationId: listJournal
+      summary: Журнал событий системы
+      description: 'Роли: `airline_staff`, `admin`. Объединяет события текущей сессии и историю из PostgreSQL (`data.delays`, `data.passes`, `dictionaries.hotels`, `data.transfers`, `data.baggage`).'
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: flight_id
+          in: query
+          description: Фильтр по ID рейса (например `FL-12`)
+          schema:
+            type: string
+        - name: service_type
+          in: query
+          description: Фильтр по типу услуги
+          schema:
+            $ref: '#/components/schemas/ServiceType'
+        - name: limit
+          in: query
+          description: Максимальное число записей (по умолчанию 100)
+          schema:
+            type: integer
+            default: 100
+            minimum: 1
+            maximum: 500
+      responses:
+        '200':
+          description: Хронологический список событий (новые сверху)
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/JournalEntryResponse'
+
+  # ==========================================================================
+  # Интеграция с DCS
+  # ==========================================================================
+  /api/v1/integrations/dcs/check-ins:
+    post:
+      tags: [Интеграция с DCS]
+      operationId: ingestCheckIn
+      summary: Принять событие регистрации пассажира (посадочный талон)
+      description: |-
+        Валидирует входящий JSON и сохраняет облегчённый посадочный талон в `data.passes` (`flight_id`, `pnr`, `full_name`, `phone`, `seat_number`, `barcode`, `scanned_at = NULL`).
+        Рейс должен быть заранее загружен поставщиком DCS через `POST /api/v1/flights/import` (иначе `404 FLIGHT_NOT_FOUND`). При дубле возвращает `409 DUPLICATE_CHECK_IN`.
+      security:
+        - dcsApiKey: []
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IngestCheckInRequest'
+      responses:
+        '200':
+          description: Регистрация принята и сохранена
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StoredCheckInResponse'
+        '400':
+          description: Ошибка валидации данных регистрации (`BAD_REQUEST`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Рейс не найден (`FLIGHT_NOT_FOUND`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Дубликат события регистрации (`DUPLICATE_CHECK_IN`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    get:
+      tags: [Интеграция с DCS]
+      operationId: listLatestCheckIns
+      summary: Последние принятые регистрации из БД
+      description: 'Доступ: `X-Api-Key` или Bearer (`dcs_provider`, `airline_staff`, `admin`, `passenger_terminal`).'
+      security:
+        - dcsApiKey: []
+        - bearerAuth: []
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 25
+            minimum: 1
+            maximum: 200
+      responses:
+        '200':
+          description: Список последних посадочных талонов
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/StoredCheckInResponse'
+
+  /api/v1/integrations/dcs/check-ins/batch:
+    post:
+      tags: [Интеграция с DCS]
+      operationId: ingestCheckInsBatch
+      summary: Пакетный приём событий регистрации
+      description: Принимает массив регистраций и возвращает сводку (принято / дублей / ошибок).
+      security:
+        - dcsApiKey: []
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IngestCheckInBatchRequest'
+      responses:
+        '200':
+          description: Итог пакетной загрузки
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BatchSummary'
+
+  /api/v1/integrations/dcs/stats:
+    get:
+      tags: [Интеграция с DCS]
+      operationId: dcsStats
+      summary: Статистика принятых данных в PostgreSQL
+      description: 'Открытый метод мониторинга: число рейсов, пассажиров, посадочных талонов и отклонённых дублей.'
+      responses:
+        '200':
+          description: Статистика хранилища
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IngestStatsResponse'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: Токен пользователя (из `POST /api/v1/auth/login`) или `case_token` (из `POST /api/v1/scan`)
+    dcsApiKey:
+      type: apiKey
+      in: header
+      name: X-Api-Key
+      description: Ключ внешнего поставщика DCS (`SKYCARE_DCS_API_KEY`)
+
+  schemas:
+    # --- Перечисления ---
+    Role:
+      type: string
+      enum: [passenger_terminal, airline_staff, dcs_provider, admin]
+
+    FlightStatus:
+      type: string
+      enum: [scheduled, delayed]
+
+    DelaySource:
+      type: string
+      enum: [manual, board]
+
+    CaseStatus:
+      type: string
+      enum: [active]
+
+    ServiceType:
+      type: string
+      enum: [hotel, transfer, baggage]
+
+    ServiceStatus:
+      type: string
+      enum: [issued, redeemed, completed, cancelled, manual_required]
+
+    DayPart:
+      type: string
+      enum: [day, night]
+
+    DcsProvider:
+      type: string
+      enum: [s7_dcs, astra_dcs, leonardo, sirena, amadeus_altea]
+
+    ReasonCode:
+      type: string
+      enum:
+        - FAP82_P99_HOTEL
+        - FAP82_P99_TRANSFER
+        - FAP82_BAGGAGE
+        - NOT_ENTITLED
+        - NO_QUOTA
+        - PARTNER_UNAVAILABLE
+        - DELAY_REDUCED
+        - PASSENGER_REFUSED
+        - OK
+        - READY_FOR_PICKUP
+        - ALREADY_REDEEMED
+        - ALREADY_COMPLETED
+        - SERVICE_CANCELLED
+        - MANUAL_REQUIRED
+        - CASE_NOT_FOUND
+
+    JournalEvent:
+      type: string
+      enum:
+        - CASE_CREATED
+        - SERVICE_ISSUED
+        - SERVICE_MANUAL_REQUIRED
+        - SERVICE_REDEEMED
+        - SERVICE_COMPLETED
+        - SERVICE_CANCELLED
+        - VERIFY_ALLOW
+        - VERIFY_DENY
+        - FLIGHT_UPLOADED
+        - FLIGHT_DELAY_UPDATED
+
+    ErrorCode:
+      type: string
+      enum:
+        - BAD_REQUEST
+        - UNAUTHORIZED
+        - FORBIDDEN
+        - NOT_FOUND
+        - CASE_NOT_FOUND
+        - FLIGHT_NOT_FOUND
+        - SERVICE_NOT_FOUND
+        - PASSENGER_NOT_IN_DCS
+        - METHOD_NOT_ALLOWED
+        - NOT_ENTITLED
+        - ALREADY_ISSUED
+        - ALREADY_REDEEMED
+        - DUPLICATE_CHECK_IN
+        - SERVICE_CANCELLED
+        - INVALID_STATE
+        - CASE_EXPIRED
+        - BCBP_INVALID
+        - INVALID_DELAY
+        - INTERNAL_ERROR
+
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, details]
+          properties:
+            code:
+              $ref: '#/components/schemas/ErrorCode'
+            message:
+              type: string
+              example: Рейс не найден
+            details:
+              type: object
+              additionalProperties: true
+
+    # --- Служебные ---
+    HealthResponse:
+      type: object
+      required: [status, version, mode]
+      properties:
+        status: { type: string, enum: [ok, error], example: ok }
+        version: { type: string, example: 0.3.0-mvp }
+        mode: { type: string, example: 'postgresql (9/9 tables)' }
+
+    RulesResponse:
+      type: object
+      required: [version, hotel_day_minutes, hotel_night_minutes, baggage_minutes, night_start_hour, night_end_hour]
+      properties:
+        version: { type: string, example: fap82-p99-v1 }
+        hotel_day_minutes: { type: integer, example: 480 }
+        hotel_night_minutes: { type: integer, example: 360 }
+        baggage_minutes: { type: integer, example: 120 }
+        night_start_hour: { type: integer, example: 22 }
+        night_end_hour: { type: integer, example: 6 }
+
+    # --- Авторизация ---
+    LoginRequest:
+      type: object
+      required: [login, password]
+      properties:
+        login: { type: string, example: airline }
+        password: { type: string, example: demo }
+
+    LoginResponse:
+      type: object
+      required: [access_token, token_type, role, display_name]
+      properties:
+        access_token: { type: string }
+        token_type: { type: string, example: bearer }
+        role:
+          $ref: '#/components/schemas/Role'
+        display_name: { type: string, example: Сотрудник авиакомпании }
+        partner_id: { type: string, nullable: true }
+
+    MeResponse:
+      type: object
+      required: [id, login, role, display_name]
+      properties:
+        id: { type: string, example: U-2 }
+        login: { type: string, example: airline }
+        role:
+          $ref: '#/components/schemas/Role'
+        display_name: { type: string, example: Сотрудник авиакомпании }
+        partner_id: { type: string, nullable: true }
+
+    # --- Пассажир и обращения ---
+    ParseRequest:
+      type: object
+      required: [barcode]
+      properties:
+        barcode:
+          type: string
+          example: 'M1IVANOV/IVAN         EABC123 LEDDMES7 1042 352Y012A0001 000 TEL:+79991234567'
+
+    BoardingPassResponse:
+      type: object
+      properties:
+        surname: { type: string, example: IVANOV }
+        given_name: { type: string, example: IVAN }
+        pnr: { type: string, example: ABC123 }
+        origin: { type: string, example: LED }
+        destination: { type: string, example: DME }
+        carrier: { type: string, example: S7 }
+        flight_number: { type: string, example: S71042 }
+        flight_date: { type: string, format: date, example: '2026-12-18' }
+        seat: { type: string, example: 12A }
+        compartment: { type: string, example: Y }
+        sequence_number: { type: string, example: '0001' }
+        phone: { type: string, nullable: true, example: '+79991234567' }
+
+    ScanRequest:
+      type: object
+      required: [barcode]
+      properties:
+        barcode:
+          type: string
+          example: 'M1IVANOV/IVAN         EABC123 LEDDMES7 1042 352Y012A0001 000 TEL:+79991234567'
+        kiosk_id: { type: string, nullable: true }
+        device_id: { type: string, nullable: true }
+
+    PassengerResponse:
+      type: object
+      properties:
+        surname: { type: string, example: IVANOV }
+        given_name: { type: string, example: IVAN }
+        pnr: { type: string, example: ABC123 }
+        seat: { type: string, example: 12A }
+        phone: { type: string, nullable: true, example: '+79991234567' }
+
+    EntitlementResponse:
+      type: object
+      properties:
+        service_type:
+          $ref: '#/components/schemas/ServiceType'
+        entitled: { type: boolean, example: true }
+        wait_minutes: { type: integer, example: 540 }
+        threshold_minutes: { type: integer, example: 480 }
+        day_part:
+          $ref: '#/components/schemas/DayPart'
+        reason_code:
+          $ref: '#/components/schemas/ReasonCode'
+        explanation: { type: string, example: 'Ожидание 9 ч 00 мин превышает дневной порог 8 ч (ФАП-82 п. 99)' }
+
+    ServiceResponse:
+      type: object
+      properties:
+        id: { type: string, example: SRV-0001 }
+        case_id: { type: string, example: CASE-0001 }
+        service_type:
+          $ref: '#/components/schemas/ServiceType'
+        status:
+          $ref: '#/components/schemas/ServiceStatus'
+        provider_id: { type: string, nullable: true, example: HT-01 }
+        provider_name: { type: string, nullable: true, example: Аэро Плаза }
+        provider_address: { type: string, nullable: true, example: 'Пулковское ш., 41' }
+        reference: { type: string, nullable: true, example: BRN-0001 }
+        scheduled_at: { type: string, format: date-time, nullable: true }
+        issued_at: { type: string, format: date-time, nullable: true }
+        redeemed_at: { type: string, format: date-time, nullable: true }
+        completed_at: { type: string, format: date-time, nullable: true }
+        reason_code:
+          allOf:
+            - $ref: '#/components/schemas/ReasonCode'
+          nullable: true
+        note: { type: string, nullable: true }
+
+    CaseResponse:
+      type: object
+      properties:
+        id: { type: string, example: CASE-0001 }
+        case_token: { type: string, nullable: true }
+        status:
+          $ref: '#/components/schemas/CaseStatus'
+        passenger:
+          $ref: '#/components/schemas/PassengerResponse'
+        flight:
+          $ref: '#/components/schemas/FlightResponse'
+        wait_minutes: { type: integer, example: 540 }
+        day_part:
+          $ref: '#/components/schemas/DayPart'
+        rules_version: { type: string, example: fap82-p99-v1 }
+        entitlements:
+          type: array
+          items:
+            $ref: '#/components/schemas/EntitlementResponse'
+        services:
+          type: array
+          items:
+            $ref: '#/components/schemas/ServiceResponse'
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+
+    OrderServiceRequest:
+      type: object
+      required: [service_type]
+      properties:
+        service_type:
+          $ref: '#/components/schemas/ServiceType'
+
+    # --- Рейсы и задержки ---
+    CreateFlightRequest:
+      type: object
+      required: [flight_number, origin, destination, scheduled_departure]
+      properties:
+        carrier: { type: string, nullable: true, example: S7 }
+        flight_number: { type: string, example: S71042 }
+        flight_date: { type: string, format: date, nullable: true, example: '2026-12-18' }
+        origin: { type: string, example: LED }
+        destination: { type: string, example: DME }
+        scheduled_departure: { type: string, format: date-time, example: '2026-12-18T18:30:00' }
+        actual_departure: { type: string, format: date-time, nullable: true }
+
+    ImportFlightsRequest:
+      type: object
+      required: [flights]
+      properties:
+        flights:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/CreateFlightRequest'
+
+    ImportFlightsResponse:
+      type: object
+      properties:
+        status: { type: string, example: imported }
+        imported_count: { type: integer, example: 500 }
+        imported_by: { type: string, example: dcs_provider }
+
+    DelayRequest:
+      type: object
+      required: [actual_departure]
+      properties:
+        actual_departure: { type: string, format: date-time, example: '2026-12-19T03:30:00' }
+        source:
+          allOf:
+            - $ref: '#/components/schemas/DelaySource'
+          nullable: true
+        comment: { type: string, nullable: true, example: Метеоусловия }
+
+    FlightResponse:
+      type: object
+      properties:
+        id: { type: string, example: FL-12 }
+        carrier: { type: string, example: S7 }
+        flight_number: { type: string, example: S71042 }
+        flight_date: { type: string, format: date, example: '2026-12-18' }
+        origin: { type: string, example: LED }
+        destination: { type: string, example: DME }
+        scheduled_departure: { type: string, format: date-time, example: '2026-12-18T18:30:00' }
+        actual_departure: { type: string, format: date-time, nullable: true, example: '2026-12-19T03:30:00' }
+        delay_minutes: { type: integer, example: 540 }
+        status:
+          $ref: '#/components/schemas/FlightStatus'
+        delay_source:
+          allOf:
+            - $ref: '#/components/schemas/DelaySource'
+          nullable: true
+        cases_count: { type: integer, example: 1 }
+
+    # --- Отчёты и журнал ---
+    SummaryResponse:
+      type: object
+      properties:
+        flights_delayed: { type: integer, example: 2 }
+        cases_total: { type: integer, example: 5 }
+        services_issued: { type: integer, example: 12 }
+        services_redeemed: { type: integer, example: 3 }
+        manual_required: { type: integer, example: 0 }
+        by_service_type:
+          type: object
+          additionalProperties:
+            type: integer
+          example:
+            hotel: 4
+            transfer: 4
+            baggage: 4
+
+    OperationsSnapshot:
+      type: object
+      properties:
+        hotels:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: integer, format: int64, example: 1 }
+              name: { type: string, example: Аэро Плаза }
+              address: { type: string, example: 'Пулковское ш., 41' }
+              city: { type: string, example: Санкт-Петербург }
+              airport_iata: { type: string, example: LED }
+              total_rooms: { type: integer, example: 40 }
+              occupied_rooms: { type: integer, example: 1 }
+              free_rooms: { type: integer, example: 39 }
+              phone: { type: string, example: '+7 (812) 555-01-01' }
+              partner_name: { type: string, example: 'ООО «Аэро Плаза»' }
+        hotel_stays:
+          type: array
+          items:
+            type: object
+            properties:
+              pass_id: { type: integer, format: int64, example: 1 }
+              hotel_name: { type: string, example: Аэро Плаза }
+              passenger_name: { type: string, example: IVANOV IVAN }
+              check_in_date: { type: string, format: date, example: '2026-12-18' }
+              check_out_date: { type: string, format: date, example: '2026-12-19' }
+              status: { type: string, example: booked }
+        transfers:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: integer, format: int64, example: 1 }
+              airport_iata: { type: string, example: LED }
+              direction: { type: string, enum: [to_hotel, to_airport], example: to_hotel }
+              departure_location: { type: string, example: 'Пулково, Терминал 1 (Выход 3)' }
+              arrival_location: { type: string, example: 'Отель «Аэро Плаза»' }
+              departure_time: { type: string, example: '2026-12-18 22:30' }
+              vehicle_number: { type: string, example: А101АА78 }
+              capacity: { type: integer, example: 18 }
+              status: { type: string, example: scheduled }
+              assigned_count: { type: integer, example: 1 }
+              free_seats: { type: integer, example: 17 }
+        transfer_rides:
+          type: array
+          items:
+            type: object
+            properties:
+              pass_id: { type: integer, format: int64, example: 1 }
+              transfer_id: { type: integer, format: int64, example: 1 }
+              vehicle_number: { type: string, example: А101АА78 }
+              route: { type: string, example: 'Пулково, Терминал 1 (Выход 3) → Отель «Аэро Плаза»' }
+              passenger_name: { type: string, example: IVANOV IVAN }
+              status: { type: string, example: assigned }
+        cells:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: integer, format: int64, example: 1 }
+              cell_number: { type: string, example: A-01 }
+              airport_iata: { type: string, example: LED }
+              location: { type: string, example: 'Пулково, Терминал 1, Зал А' }
+              max_weight_kg: { type: number, format: double, example: 30.0 }
+              status: { type: string, enum: [available, occupied, maintenance], example: occupied }
+              occupied: { type: boolean, example: true }
+              occupant_name: { type: string, nullable: true, example: IVANOV IVAN }
+              baggage_tag: { type: string, nullable: true, example: BG-1-LCK-0001 }
+        baggage_items:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: integer, format: int64, example: 1 }
+              cell_number: { type: string, example: A-01 }
+              baggage_tag: { type: string, example: BG-1-LCK-0001 }
+              baggage_type: { type: string, example: checked }
+              passenger_name: { type: string, example: IVANOV IVAN }
+              status: { type: string, example: registered }
+              storage_status: { type: string, example: stored }
+              checked_in_at: { type: string, example: '2026-12-18 14:20' }
+        scanned_passes_total: { type: integer, example: 1 }
+        services_planned: { type: integer, example: 3 }
+        services_provided: { type: integer, example: 0 }
+        services_cancelled: { type: integer, example: 0 }
+
+    JournalEntryResponse:
+      type: object
+      properties:
+        id: { type: string, example: DB-DLY-1 }
+        timestamp: { type: string, format: date-time }
+        event:
+          $ref: '#/components/schemas/JournalEvent'
+        case_id: { type: string, nullable: true }
+        service_id: { type: string, nullable: true }
+        service_type:
+          allOf:
+            - $ref: '#/components/schemas/ServiceType'
+          nullable: true
+        flight_number: { type: string, nullable: true, example: S71042 }
+        actor: { type: string, example: airline }
+        details: { type: string, example: 'Задержка рейса S71042 +540 мин' }
+
+    # --- DCS Интеграция ---
+    IngestPassengerRequest:
+      type: object
+      required: [surname, given_name, birth_date, gender, citizenship, document_type, document_number]
+      properties:
+        external_id: { type: string, nullable: true, example: PAX-000001 }
+        surname: { type: string, example: IVANOV }
+        given_name: { type: string, example: IVAN }
+        patronymic: { type: string, nullable: true, example: SERGEEVICH }
+        birth_date: { type: string, format: date, example: '1990-05-14' }
+        gender: { type: string, enum: [M, F], example: M }
+        citizenship: { type: string, example: RU }
+        document_type: { type: string, example: RU_PASSPORT }
+        document_number: { type: string, example: '4519887766' }
+        phone: { type: string, nullable: true, example: '+79991234567' }
+        email: { type: string, nullable: true, example: ivanov@mail.skycare.test }
+
+    IngestCheckInRequest:
+      type: object
+      required: [event_id, flight_number, flight_date, passenger, pnr, seat, barcode]
+      properties:
+        event_id: { type: string, example: S7-EVT-20261218-0042-0000001 }
+        flight_number: { type: string, example: S71042 }
+        flight_date: { type: string, format: date, example: '2026-12-18' }
+        passenger:
+          $ref: '#/components/schemas/IngestPassengerRequest'
+        pnr: { type: string, example: ABC123 }
+        seat: { type: string, example: 12A }
+        compartment: { type: string, nullable: true, default: Y, example: Y }
+        sequence_number: { type: string, nullable: true, example: '0001' }
+        barcode: { type: string, example: 'M1IVANOV/IVAN         EABC123 LEDDMES7 1042 352Y012A0001 000 TEL:+79991234567' }
+        provider:
+          allOf:
+            - $ref: '#/components/schemas/DcsProvider'
+          nullable: true
+        checked_in_at: { type: string, format: date-time, nullable: true }
+        phone: { type: string, nullable: true, example: '+79991234567' }
+
+    IngestCheckInBatchRequest:
+      type: object
+      required: [check_ins]
+      properties:
+        check_ins:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/IngestCheckInRequest'
+
+    StoredCheckInResponse:
+      type: object
+      properties:
+        id: { type: integer, format: int64, example: 1 }
+        event_id: { type: string, example: S7-EVT-20261218-0042-0000001 }
+        flight_id: { type: integer, format: int64, example: 12 }
+        passenger_id: { type: integer, format: int64, example: 1 }
+        flight_number: { type: string, example: S71042 }
+        flight_date: { type: string, format: date, example: '2026-12-18' }
+        origin: { type: string, example: LED }
+        destination: { type: string, example: DME }
+        surname: { type: string, example: IVANOV }
+        given_name: { type: string, example: IVAN }
+        full_name: { type: string, example: IVANOV IVAN }
+        citizenship: { type: string, nullable: true, example: RU }
+        document_type: { type: string, nullable: true, example: RU_PASSPORT }
+        document_number: { type: string, nullable: true, example: '4519887766' }
+        phone: { type: string, nullable: true, example: '+79991234567' }
+        pnr: { type: string, example: ABC123 }
+        seat: { type: string, example: 12A }
+        compartment: { type: string, nullable: true, example: Y }
+        barcode: { type: string }
+        provider:
+          $ref: '#/components/schemas/DcsProvider'
+        checked_in_at: { type: string, format: date-time }
+        received_at: { type: string, format: date-time }
+
+    BatchSummary:
+      type: object
+      properties:
+        total: { type: integer, example: 100 }
+        accepted: { type: integer, example: 98 }
+        duplicates: { type: integer, example: 2 }
+        failed: { type: integer, example: 0 }
+        errors:
+          type: array
+          items:
+            type: object
+            properties:
+              index: { type: integer }
+              code: { type: string }
+              message: { type: string }
+
+    IngestStatsResponse:
+      type: object
+      properties:
+        storage_mode: { type: string, example: postgresql }
+        passengers_count: { type: integer, format: int64, example: 1200 }
+        flights_count: { type: integer, format: int64, example: 1000 }
+        check_ins_count: { type: integer, format: int64, example: 1200 }
+        duplicates_rejected: { type: integer, format: int64, example: 3 }
+        last_received_at: { type: string, format: date-time, nullable: true }

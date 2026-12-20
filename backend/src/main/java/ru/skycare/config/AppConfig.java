@@ -9,6 +9,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
 import ru.skycare.caseflow.application.CaseSettings;
+import ru.skycare.caseflow.domain.ServiceOrderRepository;
 import ru.skycare.caseflow.infra.JdbcCaseAuditListener;
 import ru.skycare.dcs.application.DcsIngestSettings;
 import ru.skycare.dcs.domain.IngestRepository;
@@ -106,7 +107,9 @@ public class AppConfig {
     }
 
     @Bean
-    public JdbcCaseAuditListener jdbcCaseAuditListener(ObjectProvider<JdbcTemplate> jdbcProvider) {
-        return new JdbcCaseAuditListener(jdbcProvider.getIfAvailable());
+    public JdbcCaseAuditListener jdbcCaseAuditListener(ObjectProvider<JdbcTemplate> jdbcProvider,
+                                                       ServiceOrderRepository orders,
+                                                       PartnerEmulatorClient partnerClient) {
+        return new JdbcCaseAuditListener(jdbcProvider.getIfAvailable(), orders, partnerClient);
     }
 }

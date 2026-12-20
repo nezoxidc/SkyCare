@@ -44,7 +44,7 @@
     if (obj && typeof obj.http_status === 'number') {
       if (obj.http_status === 200) showBanner('ok', `Регистрация принята и сохранена (${obj.duration_ms ?? '?'} мс)`);
       else if (obj.http_status === 409) showBanner('warn', 'Дубликат отклонён: эта регистрация уже есть в системе');
-      else if (obj.http_status === 404) showBanner('warn', 'Рейс не найден. Сначала сотрудник авиакомпании должен загрузить расписание рейсов.');
+      else if (obj.http_status === 404) showBanner('warn', 'Рейс не найден. Сначала отправьте расписание рейсов кнопкой «Отправить расписание рейсов».');
       else if (obj.http_status === 400) showBanner('err', `Ошибка проверки данных: ${obj.body?.error?.message || 'проверьте поля'}`);
       else showBanner('err', obj.error || obj.body?.error?.message || `Ошибка обработки (${obj.http_status})`);
     }
@@ -58,10 +58,16 @@
       const qs = new URLSearchParams({ target_url: c.target_url, api_key: c.api_key, limit: '8' });
       const snap = await req('/api/dcs/backend-snapshot?' + qs.toString());
       if (snap.connected && snap.stats) {
-        if ($('pg-flights')) $('pg-flights').textContent = String(snap.stats.flights_count ?? 0);
+        const flCount = Number(snap.stats.flights_count ?? 0);
+        if ($('pg-flights')) $('pg-flights').textContent = String(flCount);
         if ($('pg-passengers')) $('pg-passengers').textContent = String(snap.stats.passengers_count ?? snap.stats.check_ins_count ?? 0);
         if ($('pg-checkins')) $('pg-checkins').textContent = String(snap.stats.check_ins_count ?? 0);
         if ($('pg-dups')) $('pg-dups').textContent = String(snap.stats.duplicates_rejected ?? 0);
+        const s2 = $('step2-badge');
+        if (s2) {
+          s2.textContent = flCount > 0 ? `В системе: ${flCount}` : 'Ожидает';
+          s2.className = 'badge ' + (flCount > 0 ? 'badge-ok' : 'badge-muted');
+        }
 
         const tbody = $('dcs-recent-body');
         if (tbody) {
@@ -249,6 +255,27 @@
       showOut(res);
       showBanner('ok', `Датасет сгенерирован за ${res.dataset.elapsed_sec} с`);
       showToast('Датасет готов');
+      await refreshDcs();
+    } catch (e) {
+      showBanner('err', e.message);
+      showOut({ error: e.message });
+    }
+  });
+
+  $('btn-dcs-push-flights')?.addEventListener('click', async () => {
+    const c = cfg();
+    const rawLimit = parseInt($('dcs-flights-limit')?.value || '1000', 10);
+    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(10000, rawLimit)) : 1000;
+    showBanner('warn', `Отправка расписания рейсов (${limit} шт.) в SkyCare по X-Api-Key…`);
+    try {
+      const res = await req('/api/dcs/push/flights', {
+        target_url: c.target_url,
+        api_key: c.api_key,
+        limit,
+      });
+      showOut(res);
+      showBanner('ok', `Отправлено рейсов: ${res.flights_sent} за ${res.elapsed_sec} с`);
+      showToast(`Расписание отправлено (${res.flights_sent} рейсов)`);
       await refreshDcs();
     } catch (e) {
       showBanner('err', e.message);

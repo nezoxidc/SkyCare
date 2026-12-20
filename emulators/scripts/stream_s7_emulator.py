@@ -24,14 +24,12 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 GEN_DIR = BASE_DIR / "generated"
 
 
-async def sync_flights(client: httpx.AsyncClient, target: str, airline_token: str, flights_path: Path) -> None:
-    if not airline_token:
-        raise SystemExit("Для загрузки расписания (--sync-flights) требуется --airline-token (Bearer-токен роли airline_staff).")
+async def sync_flights(client: httpx.AsyncClient, target: str, api_key: str, flights_path: Path) -> None:
     flights = json.loads(flights_path.read_text(encoding="utf-8"))
     chunk_size = 500
     total_saved = 0
     t0 = time.perf_counter()
-    auth_headers = {"Authorization": f"Bearer {airline_token}", "Content-Type": "application/json"}
+    auth_headers = {"X-Api-Key": api_key, "Content-Type": "application/json"}
     for i in range(0, len(flights), chunk_size):
         chunk = flights[i : i + chunk_size]
         r = await client.post(f"{target}/api/v1/flights/import", json={"flights": chunk}, headers=auth_headers)
@@ -43,7 +41,6 @@ async def sync_flights(client: httpx.AsyncClient, target: str, airline_token: st
 async def run_stream(
     target: str,
     api_key: str,
-    airline_token: str | None,
     interval: float,
     jitter: float,
     limit: int,
@@ -64,7 +61,7 @@ async def run_stream(
 
     async with httpx.AsyncClient(timeout=30.0, trust_env=False, limits=httpx.Limits(max_connections=max(20, concurrency * 2))) as client:
         if sync and flights_path.exists():
-            await sync_flights(client, target, airline_token or "", flights_path)
+            await sync_flights(client, target, api_key, flights_path)
 
         if not burst:
             print(f"[STREAM] Старт потока в {target}: {len(check_ins)} событий, интервал {interval}s ± {jitter}s")
@@ -137,11 +134,10 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="Потоковый эмулятор регистраций S7 DCS")
     ap.add_argument("--target", default="http://127.0.0.1:8080")
     ap.add_argument("--api-key", default="skycare-dcs-demo-key")
-    ap.add_argument("--airline-token", default=None, help="Bearer-токен сотрудника авиакомпании (требуется для --sync-flights)")
     ap.add_argument("--interval", type=float, default=3.0, help="Интервал между отправками (сек), по умолчанию 3.0")
     ap.add_argument("--jitter", type=float, default=1.0, help="Случайный разброс (±сек)")
     ap.add_argument("--limit", type=int, default=0, help="Ограничить число событий (0 = все)")
-    ap.add_argument("--sync-flights", action="store_true", help="Сначала загрузить расписание рейсов через POST /api/v1/flights/import")
+    ap.add_argument("--sync-flights", action="store_true", help="Сначала загрузить расписание рейсов по X-Api-Key через POST /api/v1/flights/import")
     ap.add_argument("--burst", action="store_true", help="Режим нагрузочного тестирования без пауз")
     ap.add_argument("--concurrency", type=int, default=12, help="Параллельность в режиме --burst")
     ap.add_argument("--data-dir", type=Path, default=GEN_DIR)
@@ -151,7 +147,6 @@ def main() -> None:
         run_stream(
             target=args.target.rstrip("/"),
             api_key=args.api_key,
-            airline_token=args.airline_token,
             interval=args.interval,
             jitter=args.jitter,
             limit=args.limit,

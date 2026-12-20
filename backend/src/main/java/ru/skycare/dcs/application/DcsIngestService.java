@@ -21,7 +21,7 @@ import ru.skycare.dcs.domain.StoredCheckIn;
 
 /**
  * Приём и валидация входящего потока регистраций пассажиров (посадочных талонов) от поставщиков DCS.
- * Рейсы загружаются исключительно сотрудником авиакомпании через FlightService.
+ * Рейсы предварительно загружаются через FlightService поставщиком DCS.
  */
 @Service
 public class DcsIngestService {
@@ -42,7 +42,7 @@ public class DcsIngestService {
                 .orElseThrow(() -> new AppException(
                         ErrorCode.FLIGHT_NOT_FOUND,
                         "Рейс " + checkIn.flightNumber() + " на " + checkIn.flightDate()
-                                + " не найден в системе. Данные о рейсах загружает исключительно сотрудник авиакомпании.",
+                                + " не найден в системе. Сначала загрузите расписание рейсов из DCS.",
                         Map.of("flight_number", checkIn.flightNumber(), "flight_date", checkIn.flightDate().toString())));
 
         Optional<StoredCheckIn> inserted = repo.insertCheckInIfAbsent(flightId, checkIn);

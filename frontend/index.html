@@ -1414,7 +1414,7 @@
 
   // ONLY 2 staff roles per C4/C2 diagrams: Airline Staff and SkyCare Administrator (passengers enter via boarding pass!)
   const STAFF_ACCOUNTS = [
-    { login: 'airline', password: 'demo', role: 'airline_staff', group: 'skycare', name: 'Сотрудник авиакомпании', sub: 'Загрузка рейсов, задержки, журнал',       partner_id: null },
+    { login: 'airline', password: 'demo', role: 'airline_staff', group: 'skycare', name: 'Сотрудник авиакомпании', sub: 'Управление задержками, журнал рейсов',   partner_id: null },
     { login: 'admin',   password: 'demo', role: 'admin',         group: 'skycare', name: 'Администратор SkyCare',  sub: 'Сводка, журнал, правила ФАП-82',          partner_id: null }
   ];
 
@@ -1545,15 +1545,6 @@
       delayTimeDraft: '17:30',
       delayNextDayDraft: false,
       delayCommentDraft: '',
-      flightUploadMode: 'single',
-      newFlightNumber: 'S71042',
-      newFlightCarrier: 'S7',
-      newFlightOrigin: 'DME',
-      newFlightDest: 'OVB',
-      newFlightDate: new Date(Date.now() + 86400000).toISOString().slice(0, 10),
-      newFlightTime: '11:30',
-      importJsonDraft: '',
-      importFeedback: null,
 
       journalFlightFilter: 'ALL',
       journalCatFilter: 'all'
@@ -2191,131 +2182,6 @@
     render();
   }
 
-  async function createAirlineFlight() {
-    if (state.currentStaff?.role !== 'airline_staff') {
-      toast('Загружать рейсы может исключительно сотрудник авиакомпании', 'err');
-      return;
-    }
-    const flightNumber = (state.newFlightNumber || '').trim().toUpperCase();
-    const carrier = (state.newFlightCarrier || flightNumber.slice(0, 2)).trim().toUpperCase();
-    const origin = (state.newFlightOrigin || '').trim().toUpperCase();
-    const destination = (state.newFlightDest || '').trim().toUpperCase();
-    const flightDate = (state.newFlightDate || '').trim();
-    const time = (state.newFlightTime || '').trim();
-
-    if (!flightNumber || !origin || !destination || !flightDate || !time) {
-      toast('Заполните номер рейса, маршрут, дату и время вылета', 'err');
-      return;
-    }
-    const payload = {
-      carrier,
-      flight_number: flightNumber,
-      flight_date: flightDate,
-      origin,
-      destination,
-      scheduled_departure: `${flightDate}T${time}:00`
-    };
-
-    if (state.liveMode && state.authToken) {
-      try {
-        const created = await apiReq('api/v1/flights', { method: 'POST', token: state.authToken, body: payload });
-        upsertFlightFromBackend(created);
-        state.selectedFlightId = created.id;
-        state.delayTimeDraft = isoToHHMM(created.actual_departure) || isoToHHMM(created.scheduled_departure) || time;
-        state.delayNextDayDraft = false;
-        state.importFeedback = { kind: 'ok', text: `Рейс ${created.flight_number} (${created.origin} → ${created.destination}) добавлен в расписание.` };
-        toast(`Рейс ${created.flight_number} добавлен`, 'ok');
-        await syncStaffData();
-        return;
-      } catch (e) {
-        state.importFeedback = { kind: 'err', text: e.message || 'Ошибка загрузки рейса' };
-        toast(e.message || 'Ошибка загрузки рейса', 'err');
-        render();
-        return;
-      }
-    }
-
-    const demoId = 'FL-' + (1100 + state.flights.length);
-    state.flights.unshift({
-      id: demoId, flight_number: flightNumber, flight_date: flightDate,
-      origin, origin_city: origin, destination, dest_city: destination,
-      scheduled_time: time, actual_time: null, next_day: false, delay_minutes: 0, status: 'scheduled'
-    });
-    state.selectedFlightId = demoId;
-    addLog('FLIGHT_UPLOADED', 'delay', flightNumber, state.currentStaff.login, `Загружен рейс ${flightNumber} (${origin} → ${destination})`);
-    state.importFeedback = { kind: 'ok', text: `Рейс ${flightNumber} добавлен (демо-режим).` };
-    toast(`Рейс ${flightNumber} добавлен`, 'ok');
-    render();
-  }
-
-  async function importAirlineFlights(rawJson) {
-    if (state.currentStaff?.role !== 'airline_staff') {
-      toast('Загружать расписание может исключительно сотрудник авиакомпании', 'err');
-      return;
-    }
-    let parsed;
-    try {
-      parsed = JSON.parse(rawJson || '');
-    } catch {
-      state.importFeedback = { kind: 'err', text: 'Невалидный JSON. Ожидается массив рейсов [...] или объект {"flights": [...]}.' };
-      toast('Невалидный JSON расписания', 'err');
-      render();
-      return;
-    }
-    const list = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.flights) ? parsed.flights : null);
-    if (!list || !list.length) {
-      state.importFeedback = { kind: 'err', text: 'Список рейсов пуст.' };
-      render();
-      return;
-    }
-    const normalized = list.map(f => ({
-      carrier: (f.carrier || String(f.flight_number || '').slice(0, 2)).toUpperCase(),
-      flight_number: String(f.flight_number || '').trim().toUpperCase(),
-      flight_date: f.flight_date || (f.scheduled_departure ? String(f.scheduled_departure).slice(0, 10) : null),
-      origin: String(f.origin || '').trim().toUpperCase(),
-      destination: String(f.destination || '').trim().toUpperCase(),
-      scheduled_departure: f.scheduled_departure,
-      actual_departure: f.actual_departure || null
-    }));
-
-    if (state.liveMode && state.authToken) {
-      try {
-        let importedTotal = 0;
-        const chunkSize = 500;
-        for (let i = 0; i < normalized.length; i += chunkSize) {
-          const chunk = normalized.slice(i, i + chunkSize);
-          const res = await apiReq('api/v1/flights/import', {
-            method: 'POST',
-            token: state.authToken,
-            body: { flights: chunk },
-            timeoutMs: 25000
-          });
-          importedTotal += res.imported_count || chunk.length;
-        }
-        state.importFeedback = { kind: 'ok', text: `Импортировано рейсов: ${importedTotal}.` };
-        toast(`Загружено рейсов: ${importedTotal}`, 'ok');
-        await syncStaffData();
-        return;
-      } catch (e) {
-        state.importFeedback = { kind: 'err', text: e.message || 'Ошибка массового импорта' };
-        toast(e.message || 'Ошибка импорта рейсов', 'err');
-        render();
-        return;
-      }
-    }
-
-    normalized.slice(0, 50).forEach((f, idx) => {
-      state.flights.unshift({
-        id: 'FL-IMP-' + idx, flight_number: f.flight_number, flight_date: f.flight_date || RULES.flight_date,
-        origin: f.origin, origin_city: f.origin, destination: f.destination, dest_city: f.destination,
-        scheduled_time: isoToHHMM(f.scheduled_departure) || '12:00', actual_time: null, next_day: false, delay_minutes: 0, status: 'scheduled'
-      });
-    });
-    state.importFeedback = { kind: 'ok', text: `Импортировано рейсов (демо-режим): ${normalized.length}.` };
-    toast(`Загружено рейсов: ${normalized.length}`, 'ok');
-    render();
-  }
-
   /* =========================================================
      SCANNER MODAL
      ========================================================= */
@@ -2758,7 +2624,7 @@
             <p>Рабочее пространство для сотрудников авиакомпании и администраторов сервиса.</p>
 
             <div class="portal-bullets">
-              <div class="portal-bullet">${ICO.plane}<span>Сотрудник авиакомпании — загрузка расписания, управление задержками и журнал рейсов</span></div>
+              <div class="portal-bullet">${ICO.plane}<span>Сотрудник авиакомпании — управление задержками рейсов и автоматический пересчёт прав пассажиров по ФАП-82</span></div>
               <div class="portal-bullet">${ICO.shield}<span>Администратор SkyCare — операционная сводка, журнал операций и правила ФАП-82</span></div>
             </div>
           </div>
@@ -2986,7 +2852,7 @@
     `;
   }
 
-  /* ----- AIRLINE CABINET (Flight Upload + Departure Board + Impact Preview) ----- */
+  /* ----- AIRLINE CABINET (12h Departure Board + Delay Management + Impact Preview) ----- */
   function renderAirlineCabinet() {
     const isAirline = state.currentStaff?.role === 'airline_staff';
     const f = getFlightId(state.selectedFlightId);
@@ -2995,72 +2861,9 @@
     const fCases = f ? state.cases.filter(c => c.flight_number === f.flight_number) : [];
     const delayedCount = state.flights.filter(x => x.status === 'delayed').length;
 
-    const uploadCard = isAirline ? `
-      <section class="card" style="margin-bottom:18px">
-        <div class="card-head">
-          <div>
-            <h2 class="card-title">${ICO.plane}Загрузка расписания рейсов</h2>
-            <div class="muted" style="font-size:12.5px">Добавление нового рейса вручную или массовый импорт расписания из файла JSON</div>
-          </div>
-          <div class="filter-tabs">
-            <button type="button" class="filter-tab ${state.flightUploadMode === 'single' ? 'active' : ''}" data-upload-mode="single">+ Один рейс</button>
-            <button type="button" class="filter-tab ${state.flightUploadMode === 'import' ? 'active' : ''}" data-upload-mode="import">Импорт JSON</button>
-          </div>
-        </div>
-
-        ${state.flightUploadMode === 'single' ? `
-          <div style="display:grid; grid-template-columns:repeat(6, minmax(0, 1fr)); gap:10px; align-items:end">
-            <div class="field">
-              <label for="nf-num">Номер рейса</label>
-              <input id="nf-num" class="input mono" type="text" value="${esc(state.newFlightNumber)}" placeholder="S71042">
-            </div>
-            <div class="field">
-              <label for="nf-car">Авиакомпания</label>
-              <input id="nf-car" class="input mono" type="text" value="${esc(state.newFlightCarrier)}" placeholder="S7" maxlength="3">
-            </div>
-            <div class="field">
-              <label for="nf-orig">Вылет</label>
-              <input id="nf-orig" class="input mono" type="text" value="${esc(state.newFlightOrigin)}" placeholder="DME" maxlength="3">
-            </div>
-            <div class="field">
-              <label for="nf-dest">Прилёт</label>
-              <input id="nf-dest" class="input mono" type="text" value="${esc(state.newFlightDest)}" placeholder="OVB" maxlength="3">
-            </div>
-            <div class="field">
-              <label for="nf-date">Дата вылета</label>
-              <input id="nf-date" class="input mono" type="date" value="${esc(state.newFlightDate)}">
-            </div>
-            <div class="field">
-              <label for="nf-time">Время</label>
-              <input id="nf-time" class="input mono" type="time" value="${esc(state.newFlightTime)}">
-            </div>
-          </div>
-          <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-top:12px">
-            <button type="button" class="btn btn-orange" id="btn-create-flight">Добавить рейс</button>
-          </div>
-        ` : `
-          <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:10px">
-            <label class="btn btn-soft" style="cursor:pointer; margin:0">
-              Выбрать файл flights.json
-              <input id="nf-file" type="file" accept=".json,application/json" style="display:none">
-            </label>
-            <button type="button" class="btn btn-orange" id="btn-import-flights">Импортировать расписание</button>
-          </div>
-          <div class="field">
-            <label for="nf-json">Содержимое расписания (JSON)</label>
-            <textarea id="nf-json" class="input mono" rows="5" placeholder='[{"carrier":"S7","flight_number":"S71042","origin":"DME","destination":"OVB","scheduled_departure":"2026-12-16T11:30:00"}]' style="font-size:12px; resize:vertical">${esc(state.importJsonDraft)}</textarea>
-          </div>
-        `}
-
-        ${state.importFeedback ? `
-          <div class="decision-box ${state.importFeedback.kind === 'ok' ? 'allow' : 'deny'}" style="padding:11px 14px; font-size:13px; margin-top:10px">
-            ${esc(state.importFeedback.text)}
-          </div>
-        ` : ''}
-      </section>
-    ` : `
+    const readOnlyNotice = isAirline ? '' : `
       <div class="decision-box info" style="padding:13px 16px; margin-bottom:16px; font-size:13.5px">
-        <strong>Режим просмотра:</strong> загрузка расписания рейсов и изменение времени вылета доступны только сотруднику авиакомпании.
+        <strong>Режим просмотра:</strong> ввод и изменение задержек рейсов доступны только сотруднику авиакомпании. Расписание рейсов поступает автоматически от поставщика DCS.
       </div>
     `;
 
@@ -3068,20 +2871,20 @@
       <div class="role-banner navy">
         <div>
           <h1>${isAirline ? 'Кабинет сотрудника авиакомпании' : 'Табло рейсов'}</h1>
-          <p>${isAirline ? 'Загрузка расписания, фиксация задержек и автоматический пересчёт прав пассажиров по ФАП-82' : 'Актуальное расписание рейсов и статус задержек'}</p>
+          <p>${isAirline ? 'Сотрудник авиакомпании — управление задержками рейсов и автоматический пересчёт прав пассажиров по ФАП-82' : 'Актуальное 12-часовое табло рейсов и статус задержек'}</p>
         </div>
         <span class="pill pill-ice">Задержано рейсов: ${delayedCount} из ${state.flights.length}</span>
       </div>
 
       ${isAirline ? `
         <div class="guide-strip">
-          <div class="guide-step"><span class="guide-num">1</span><div><strong>Загрузите рейсы</strong><span>Добавьте рейс вручную или импортируйте расписание из JSON</span></div></div>
-          <div class="guide-step"><span class="guide-num">2</span><div><strong>Выберите рейс на табло</strong><span>Нажмите на рейс слева, чтобы указать новое время вылета</span></div></div>
-          <div class="guide-step"><span class="guide-num">3</span><div><strong>Примените изменения</strong><span>Права пассажиров на услуги пересчитаются автоматически</span></div></div>
+          <div class="guide-step"><span class="guide-num">1</span><div><strong>Выберите рейс на табло</strong><span>Нажмите на рейс в 12-часовом табло слева (расписание поступает из DCS)</span></div></div>
+          <div class="guide-step"><span class="guide-num">2</span><div><strong>Укажите фактическое время</strong><span>Введите новое время вылета и проверьте расчёт прав пассажиров по ФАП-82</span></div></div>
+          <div class="guide-step"><span class="guide-num">3</span><div><strong>Примените изменения</strong><span>Права пассажиров пересчитаются автоматически, уведомления отправятся по SMS</span></div></div>
         </div>
       ` : ''}
 
-      ${uploadCard}
+      ${readOnlyNotice}
 
       <div class="grid-2">
         <!-- LEFT: Departure Board -->
@@ -3167,7 +2970,7 @@
                   <span>Статус вылета</span>
                   <strong class="mono">${f.delay_minutes > 0 ? `Задержка ${fmtDur(f.delay_minutes)} (факт ${f.actual_time || '—'})` : 'По расписанию'}</strong>
                 </div>
-                <div class="muted" style="font-size:13px">Изменение задержки и загрузка расписания доступны сотруднику авиакомпании.</div>
+                <div class="muted" style="font-size:13px">Ввод и изменение задержки рейса доступны только сотруднику авиакомпании.</div>
               </div>
             `}
           </section>
@@ -3189,7 +2992,7 @@
           ` : `
           <section class="card soft">
             <h2 class="card-title">Нет ближайших рейсов</h2>
-            <div class="muted" style="font-size:13.5px">В ближайшие 12 часов рейсов пока не загружено. Загрузите расписание выше.</div>
+            <div class="muted" style="font-size:13.5px">В ближайшие 12 часов рейсов пока не поступало. Расписание загружается автоматически из системы DCS.</div>
           </section>
           `}
         </div>
@@ -3399,32 +3202,11 @@
     app.querySelector('#btn-staff-logout')?.addEventListener('click', logoutStaff);
     app.querySelector('#btn-ov-refresh')?.addEventListener('click', async () => { await syncStaffData(); toast('Данные обновлены', 'ok'); });
 
-    // Airline Flights (Upload + Delays)
-    app.querySelectorAll('[data-upload-mode]').forEach(b => b.addEventListener('click', () => {
-      state.flightUploadMode = b.dataset.uploadMode;
-      state.importFeedback = null;
-      render();
-    }));
+    // Airline Flights (12h Departure Board + Delays)
     app.querySelectorAll('[data-fstatus]').forEach(b => b.addEventListener('click', () => {
       state.flightStatusFilter = b.dataset.fstatus;
       render();
     }));
-    app.querySelector('#nf-num')?.addEventListener('input', e => { state.newFlightNumber = e.target.value; });
-    app.querySelector('#nf-car')?.addEventListener('input', e => { state.newFlightCarrier = e.target.value; });
-    app.querySelector('#nf-orig')?.addEventListener('input', e => { state.newFlightOrigin = e.target.value; });
-    app.querySelector('#nf-dest')?.addEventListener('input', e => { state.newFlightDest = e.target.value; });
-    app.querySelector('#nf-date')?.addEventListener('input', e => { state.newFlightDate = e.target.value; });
-    app.querySelector('#nf-time')?.addEventListener('input', e => { state.newFlightTime = e.target.value; });
-    app.querySelector('#btn-create-flight')?.addEventListener('click', createAirlineFlight);
-    app.querySelector('#nf-json')?.addEventListener('input', e => { state.importJsonDraft = e.target.value; });
-    app.querySelector('#nf-file')?.addEventListener('change', async e => {
-      const file = e.target.files?.[0];
-      if (!file) return;
-      state.importJsonDraft = await file.text();
-      state.importFeedback = { kind: 'ok', text: `Файл ${file.name} прочитан. Нажмите «Импортировать расписание».` };
-      render();
-    });
-    app.querySelector('#btn-import-flights')?.addEventListener('click', () => importAirlineFlights(state.importJsonDraft));
 
     app.querySelector('#f-search')?.addEventListener('input', e => {
       state.flightSearch = e.target.value;

@@ -38,7 +38,7 @@ class GenerateDatasetRequest(BaseModel):
 
 class PushFlightsRequest(BaseModel):
     target_url: str = Field(default_factory=lambda: DEFAULT_BACKEND_URL)
-    airline_token: str | None = None
+    api_key: str = Field(default_factory=lambda: DEFAULT_API_KEY)
     limit: int = Field(default=1000, ge=1, le=10_000)
 
 
@@ -214,7 +214,7 @@ async def generate_dataset(req: GenerateDatasetRequest) -> dict[str, Any]:
     return {"status": "generated", "seed": actual_seed, "dataset": meta}
 
 
-@router.get("/dataset/flights", summary="Получить сгенерированные рейсы (для импорта сотрудником авиакомпании)")
+@router.get("/dataset/flights", summary="Получить сгенерированные рейсы из датасета DCS")
 def dataset_flights(limit: int = 200) -> dict[str, Any]:
     p = GEN_DIR / "flights.json"
     if not p.exists():
@@ -228,7 +228,7 @@ def dataset_flights(limit: int = 200) -> dict[str, Any]:
     }
 
 
-@router.get("/dataset/flights.json", summary="Скачать файл flights.json для загрузки сотрудником авиакомпании")
+@router.get("/dataset/flights.json", summary="Скачать файл flights.json (расписание рейсов DCS)")
 def download_flights_json() -> FileResponse:
     p = GEN_DIR / "flights.json"
     if not p.exists():
@@ -236,14 +236,8 @@ def download_flights_json() -> FileResponse:
     return FileResponse(p, media_type="application/json", filename="flights.json")
 
 
-@router.post("/push/flights", summary="Загрузить расписание рейсов в SkyCare (требуется токен сотрудника авиакомпании)")
+@router.post("/push/flights", summary="Отправить расписание рейсов в SkyCare по X-Api-Key")
 async def push_flights(req: PushFlightsRequest) -> dict[str, Any]:
-    if not req.airline_token:
-        raise DomainError(
-            403,
-            "AIRLINE_STAFF_REQUIRED",
-            "Загружать расписание рейсов может исключительно сотрудник авиакомпании. Используйте кабинет сотрудника авиакомпании или передайте airline_token.",
-        )
     p = GEN_DIR / "flights.json"
     if not p.exists():
         raise DomainError(404, "DATASET_NOT_GENERATED", "Сначала сгенерируйте датасет (POST /api/dcs/dataset/generate)")
@@ -256,7 +250,7 @@ async def push_flights(req: PushFlightsRequest) -> dict[str, Any]:
             r = await client.post(
                 f"{req.target_url.rstrip('/')}/api/v1/flights/import",
                 json={"flights": chunk},
-                headers={"Authorization": f"Bearer {req.airline_token}", "Content-Type": "application/json"},
+                headers={"X-Api-Key": req.api_key, "Content-Type": "application/json"},
             )
             if r.status_code != 200:
                 raise DomainError(r.status_code, "BACKEND_ERROR", f"SkyCare Backend вернул HTTP {r.status_code}: {r.text[:300]}")

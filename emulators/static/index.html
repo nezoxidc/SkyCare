@@ -80,7 +80,7 @@
       <div class="topbar">
         <div>
           <h1 class="page-title">Поставщик данных DCS (S7 Airlines)</h1>
-          <p class="page-desc">Генерация тестовых данных и потоковая передача посадочных талонов в систему SkyCare. Расписание рейсов предварительно загружается сотрудником авиакомпании.</p>
+          <p class="page-desc">Генерация тестовых данных, отправка расписания рейсов и потоковая передача посадочных талонов в SkyCare с ключом <code>X-Api-Key</code>.</p>
         </div>
         <div class="topbar-actions">
           <span class="badge badge-muted" id="dcs-stream-badge">Поток остановлен</span>
@@ -122,7 +122,7 @@
                 <span>Подготовка датасета</span>
                 <span class="badge badge-muted" id="step1-badge">Не создан</span>
               </div>
-              <div class="workflow-desc">100 000 пассажиров (РФ и иностранные граждане), 9 000 рейсов на 90 дней и ~38 000 регистраций. Файл <code>flights.json</code> передаётся сотруднику авиакомпании для загрузки расписания.</div>
+              <div class="workflow-desc">100 000 пассажиров (РФ и иностранные граждане), 9 000 рейсов на 90 дней и ~38 000 регистраций для отправки в SkyCare по <code>X-Api-Key</code>.</div>
             </div>
             <div class="workflow-actions">
               <button class="btn btn-navy" id="btn-dcs-gen" type="button">Сгенерировать датасет</button>
@@ -134,10 +134,27 @@
             <span class="workflow-idx">02</span>
             <div>
               <div class="workflow-title">
+                <span>Отправка расписания рейсов</span>
+                <span class="badge badge-muted" id="step2-badge">Ожидает</span>
+              </div>
+              <div class="workflow-desc">Загрузка рейсов из датасета в SkyCare (<code>POST /api/v1/flights/import</code>) напрямую от поставщика DCS по ключу <code>X-Api-Key</code>.</div>
+            </div>
+            <div class="workflow-actions">
+              <label class="inline-param">Рейсов
+                <input id="dcs-flights-limit" type="number" step="100" min="1" max="10000" value="1000">
+              </label>
+              <button class="btn btn-navy" id="btn-dcs-push-flights" type="button">Отправить расписание рейсов</button>
+            </div>
+          </div>
+
+          <div class="workflow-row">
+            <span class="workflow-idx">03</span>
+            <div>
+              <div class="workflow-title">
                 <span>Поток регистраций и нагрузка</span>
                 <span class="badge badge-muted" id="step3-badge">Готов</span>
               </div>
-              <div class="workflow-desc">Потоковая отправка регистраций с заданным интервалом, одиночная проверка, тест дубля и нагрузочный прогон.</div>
+              <div class="workflow-desc">Потоковая отправка регистраций пассажиров (<code>POST /api/v1/integrations/dcs/check-ins</code>) по <code>X-Api-Key</code>, одиночная проверка, тест дубля и нагрузочный прогон.</div>
             </div>
             <div class="workflow-actions">
               <label class="inline-param">Интервал, с

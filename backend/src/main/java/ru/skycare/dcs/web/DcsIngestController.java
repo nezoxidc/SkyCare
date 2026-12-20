@@ -17,7 +17,7 @@ import ru.skycare.dcs.application.DcsIngestSettings;
 
 /**
  * Шлюз приёма регистраций пассажиров (посадочных талонов) от внешних поставщиков DCS (S7 / Astra DCS / Leonardo).
- * Загрузка расписания рейсов идёт исключительно через FlightController (роль airline_staff).
+ * Загрузка расписания рейсов идёт через FlightController (/api/v1/flights, /api/v1/flights/import) от поставщика DCS.
  */
 @RestController
 @Tag(name = "Интеграция с DCS", description = "Приём потока регистраций пассажиров (посадочных талонов) от DCS.")
@@ -38,7 +38,7 @@ public class DcsIngestController {
     @PostMapping("/api/v1/integrations/dcs/check-ins")
     @Operation(
             summary = "Принять событие регистрации пассажира (посадочный талон)",
-            description = "Валидирует входящий JSON и сохраняет пассажира и посадочный талон в PostgreSQL. Рейс должен быть предварительно загружен сотрудником авиакомпании (иначе 404 FLIGHT_NOT_FOUND). При дубле возвращает 409 DUPLICATE_CHECK_IN.")
+            description = "Валидирует входящий JSON и сохраняет посадочный талон в data.passes (PostgreSQL). Рейс должен быть предварительно загружен поставщиком DCS (иначе 404 FLIGHT_NOT_FOUND). При дубле возвращает 409 DUPLICATE_CHECK_IN.")
     public StoredCheckInResponse ingestCheckIn(
             @RequestHeader(value = AUTH, required = false) String authHeader,
             @RequestHeader(value = API_KEY, required = false) String apiKey,
@@ -50,7 +50,7 @@ public class DcsIngestController {
     @PostMapping("/api/v1/integrations/dcs/check-ins/batch")
     @Operation(
             summary = "Пакетный приём событий регистрации",
-            description = "Принимает массив регистраций пассажиров на уже загруженные авиакомпанией рейсы, возвращает число принятых, дублей и ошибок.")
+            description = "Принимает массив регистраций пассажиров на уже загруженные рейсы, возвращает число принятых, дублей и ошибок.")
     public DcsIngestService.BatchSummary ingestCheckInsBatch(
             @RequestHeader(value = AUTH, required = false) String authHeader,
             @RequestHeader(value = API_KEY, required = false) String apiKey,

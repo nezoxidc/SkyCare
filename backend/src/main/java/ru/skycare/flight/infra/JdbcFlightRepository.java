@@ -21,7 +21,7 @@ import ru.skycare.flight.domain.Flight;
 import ru.skycare.flight.domain.FlightRepository;
 
 /**
- * Реализация FlightRepository поверх 10-табличной схемы PostgreSQL
+ * Реализация FlightRepository поверх 9-табличной схемы PostgreSQL
  * (dictionaries.airlines, dictionaries.airports, dictionaries.users, data.flights, data.delays).
  * Триггер trg_delays_sync_flight автоматически синхронизирует data.flights.actual_departure и status.
  */

@@ -377,10 +377,64 @@ def test_notifications_gateway_and_503_simulation() -> None:
     assert any(entry["status_code"] == 503 for entry in logs)
 
 
-def test_dcs_push_flights_requires_airline_token() -> None:
-    res = client.post("/api/dcs/push/flights", json={})
-    assert res.status_code == 403
-    assert res.json()["error"]["code"] == "AIRLINE_STAFF_REQUIRED"
+def test_dcs_push_flights_uses_api_key(tmp_path, monkeypatch) -> None:
+    import json
+    import httpx
+    from app.routers import dcs as dcs_router
+
+    monkeypatch.setattr(dcs_router, "GEN_DIR", tmp_path)
+
+    # 1. Missing dataset returns 404 DATASET_NOT_GENERATED
+    missing = client.post("/api/dcs/push/flights", json={})
+    assert missing.status_code == 404
+    assert missing.json()["error"]["code"] == "DATASET_NOT_GENERATED"
+
+    # 2. With flights.json present, pushes to /api/v1/flights/import using X-Api-Key (no airline_token)
+    sample_flights = [
+        {
+            "carrier": "S7",
+            "flight_number": "S71001",
+            "flight_date": "2026-12-20",
+            "origin": "DME",
+            "destination": "OVB",
+            "scheduled_departure": "2026-12-20T12:00:00",
+        },
+        {
+            "carrier": "S7",
+            "flight_number": "S71002",
+            "flight_date": "2026-12-20",
+            "origin": "LED",
+            "destination": "DME",
+            "scheduled_departure": "2026-12-20T14:00:00",
+        },
+    ]
+    (tmp_path / "flights.json").write_text(json.dumps(sample_flights), encoding="utf-8")
+
+    captured: list[dict] = []
+
+    class FakeResponse:
+        status_code = 200
+        text = '{"imported_count": 2}'
+
+        def json(self):
+            return {"imported_count": 2}
+
+    async def fake_post(self, url, json=None, headers=None, **kwargs):
+        captured.append({"url": url, "json": json, "headers": headers})
+        return FakeResponse()
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+
+    res = client.post("/api/dcs/push/flights", json={"target_url": "http://backend:8080", "limit": 10})
+    assert res.status_code == 200
+    body = res.json()
+    assert body["status"] == "imported"
+    assert body["flights_sent"] == 2
+    assert len(captured) == 1
+    assert captured[0]["url"] == "http://backend:8080/api/v1/flights/import"
+    assert captured[0]["headers"]["X-Api-Key"] == dcs_router.DEFAULT_API_KEY
+    assert "Authorization" not in captured[0]["headers"]
+    assert len(captured[0]["json"]["flights"]) == 2
 
 
 def test_ui_and_swagger_protected() -> None:
