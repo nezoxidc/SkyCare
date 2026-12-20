@@ -125,6 +125,12 @@
               <div class="workflow-desc">100 000 пассажиров (РФ и иностранные граждане), 9 000 рейсов на 90 дней и ~38 000 регистраций для отправки в SkyCare по <code>X-Api-Key</code>.</div>
             </div>
             <div class="workflow-actions">
+              <label class="inline-param">Окно, ч
+                <input id="dcs-win-hours" type="number" min="1" max="24" value="12" style="width:58px">
+              </label>
+              <label class="inline-param">Пасс./рейс
+                <input id="dcs-pax-flight" type="number" step="10" min="10" max="300" value="200" style="width:66px">
+              </label>
               <button class="btn btn-navy" id="btn-dcs-gen" type="button">Сгенерировать датасет</button>
               <a class="btn" href="/api/dcs/dataset/flights.json" download="flights.json" style="text-decoration:none">Скачать flights.json</a>
             </div>
@@ -156,18 +162,38 @@
               </div>
               <div class="workflow-desc">Потоковая отправка регистраций пассажиров (<code>POST /api/v1/integrations/dcs/check-ins</code>) по <code>X-Api-Key</code>, одиночная проверка, тест дубля и нагрузочный прогон.</div>
             </div>
-            <div class="workflow-actions">
+            <div class="workflow-actions" style="flex-wrap:wrap; gap:8px">
+              <label class="inline-param">Порядок
+                <select id="dcs-order" style="font-size:12px; padding:4px 6px; border:1px solid var(--border); border-radius:6px; background:#fff">
+                  <option value="nearest_first" selected>Сначала ближайшие</option>
+                  <option value="strict_nearest">Строго по вылету</option>
+                  <option value="random">Случайно</option>
+                </select>
+              </label>
               <label class="inline-param">Интервал, с
-                <input id="dcs-interval" type="number" step="0.5" min="0.2" max="60" value="3.0">
+                <input id="dcs-interval" type="number" step="0.1" min="0.05" max="60" value="3.0" style="width:64px">
               </label>
               <label class="inline-param">± с
-                <input id="dcs-jitter" type="number" step="0.5" min="0" max="15" value="1.0">
+                <input id="dcs-jitter" type="number" step="0.1" min="0" max="15" value="1.0" style="width:56px">
+              </label>
+              <label class="inline-param">Пакет
+                <input id="dcs-batch" type="number" min="1" max="50" value="1" style="width:54px">
+              </label>
+              <label class="inline-param">Лимит (0=все)
+                <input id="dcs-max" type="number" step="50" min="0" max="50000" value="0" style="width:72px">
+              </label>
+              <label class="inline-param" style="cursor:pointer; user-select:none">
+                <input id="dcs-unique" type="checkbox" checked style="width:auto; margin:0 4px 0 0">
+                Без повторов
               </label>
               <button class="btn btn-primary" id="btn-dcs-start" type="button">Запустить поток</button>
               <button class="btn btn-danger" id="btn-dcs-stop" type="button">Остановить</button>
               <button class="btn" id="btn-dcs-send-one" type="button">+1 запись</button>
               <button class="btn" id="btn-dcs-dup" type="button">Тест дубля</button>
-              <button class="btn" id="btn-dcs-load" type="button">Нагрузка (500)</button>
+              <label class="inline-param">Нагрузка
+                <input id="dcs-load-count" type="number" step="100" min="10" max="10000" value="500" style="width:68px">
+              </label>
+              <button class="btn" id="btn-dcs-load" type="button">Запустить нагрузку</button>
             </div>
           </div>
         </div>
@@ -698,8 +724,8 @@
 
 <div class="toast" id="toast"></div>
 
-<script src="/static/app.js?v=3"></script>
-<script src="/static/dcs-tab.js?v=3"></script>
-<script src="/static/partners-tab.js?v=3"></script>
+<script src="/static/app.js?v=4"></script>
+<script src="/static/dcs-tab.js?v=4"></script>
+<script src="/static/partners-tab.js?v=4"></script>
 </body>
 </html>

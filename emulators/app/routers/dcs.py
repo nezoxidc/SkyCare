@@ -55,14 +55,19 @@ class PushFlightsRequest(BaseModel):
 class StreamStartRequest(BaseModel):
     target_url: str = Field(default_factory=lambda: DEFAULT_BACKEND_URL)
     api_key: str = Field(default_factory=lambda: DEFAULT_API_KEY)
-    interval_sec: float = Field(default=3.0, ge=0.1, le=60.0)
+    interval_sec: float = Field(default=3.0, ge=0.05, le=60.0)
     jitter_sec: float = Field(default=1.0, ge=0.0, le=15.0)
+    batch_size: int = Field(default=1, ge=1, le=50)
+    order_mode: str = Field(default="nearest_first")  # nearest_first | strict_nearest | random
+    unique_only: bool = Field(default=True)
     max_events: int = Field(default=0, ge=0)
 
 
 class SendOneRequest(BaseModel):
     target_url: str = Field(default_factory=lambda: DEFAULT_BACKEND_URL)
     api_key: str = Field(default_factory=lambda: DEFAULT_API_KEY)
+    order_mode: str = Field(default="nearest_first")
+    unique_only: bool = Field(default=True)
     custom_payload: dict[str, Any] | None = None
 
 
@@ -71,6 +76,8 @@ class LoadTestRequest(BaseModel):
     api_key: str = Field(default_factory=lambda: DEFAULT_API_KEY)
     count: int = Field(default=500, ge=1, le=20_000)
     concurrency: int = Field(default=12, ge=1, le=50)
+    order_mode: str = Field(default="nearest_first")
+    unique_only: bool = Field(default=True)
 
 
 class DcsStreamState:
@@ -81,6 +88,9 @@ class DcsStreamState:
         self.api_key: str = DEFAULT_API_KEY
         self.interval_sec: float = 3.0
         self.jitter_sec: float = 1.0
+        self.batch_size: int = 1
+        self.order_mode: str = "nearest_first"
+        self.unique_only: bool = True
         self.cursor: int = 0
         self.sent_total: int = 0
         self.accepted: int = 0
@@ -90,6 +100,22 @@ class DcsStreamState:
         self.last_response: dict[str, Any] | None = None
         self.last_sent_at: str | None = None
         self._check_ins_cache: list[dict[str, Any]] | None = None
+        self._flight_sched_map: dict[tuple[str, str], str] = {}
+        self._ordered_queue: list[dict[str, Any]] | None = None
+        self._ordered_mode: str | None = None
+        self._sent_event_ids: set[str] = set()
+        self._sent_pax_keys: set[str] = set()
+
+    def _pax_key(self, item: dict[str, Any]) -> str:
+        pax = item.get("passenger") if isinstance(item.get("passenger"), dict) else {}
+        ext = pax.get("external_id") or pax.get("document_number") or item.get("phone") or item.get("full_name") or ""
+        return str(ext).strip().upper()
+
+    def _sched_of(self, item: dict[str, Any]) -> str:
+        if item.get("scheduled_departure"):
+            return str(item["scheduled_departure"])
+        key = (str(item.get("flight_number") or ""), str(item.get("flight_date") or ""))
+        return self._flight_sched_map.get(key, f"{item.get('flight_date', '9999-12-31')}T23:59:59")
 
     def load_check_ins(self) -> list[dict[str, Any]]:
         if self._check_ins_cache is None:
@@ -101,10 +127,82 @@ class DcsStreamState:
                     "Датасет ещё не сгенерирован. Нажмите «Сгенерировать датасет».",
                 )
             self._check_ins_cache = json.loads(p.read_text(encoding="utf-8"))
+            fp = GEN_DIR / "flights.json"
+            self._flight_sched_map = {}
+            if fp.exists():
+                for fl in json.loads(fp.read_text(encoding="utf-8")):
+                    self._flight_sched_map[(str(fl.get("flight_number") or ""), str(fl.get("flight_date") or ""))] = str(
+                        fl.get("scheduled_departure") or ""
+                    )
+            self._ordered_queue = None
+            self._ordered_mode = None
         return self._check_ins_cache
+
+    def _ensure_queue(self, order_mode: str) -> list[dict[str, Any]]:
+        mode = order_mode if order_mode in ("nearest_first", "strict_nearest", "random") else "nearest_first"
+        items = self.load_check_ins()
+        if self._ordered_queue is not None and self._ordered_mode == mode:
+            return self._ordered_queue
+
+        # Оставляем ещё не отправленные события и перестраиваем порядок по выбранному режиму
+        pending = [it for it in items if str(it.get("event_id") or "") not in self._sent_event_ids]
+        if mode == "strict_nearest":
+            pending.sort(key=lambda it: (self._sched_of(it), str(it.get("sequence_number") or "")))
+        elif mode == "random":
+            random.shuffle(pending)
+        else:
+            # nearest_first: приоритезируем ближайшие вылеты с естественным разбросом
+            now_iso = datetime.utcnow().replace(microsecond=0)
+            scored: list[tuple[float, dict[str, Any]]] = []
+            for it in pending:
+                try:
+                    dt = datetime.fromisoformat(self._sched_of(it).replace("Z", ""))
+                    mins = max(1.0, (dt - now_iso).total_seconds() / 60.0)
+                except Exception:
+                    mins = 360.0
+                scored.append((mins + random.expovariate(1.0 / 70.0), it))
+            scored.sort(key=lambda pair: pair[0])
+            pending = [pair[1] for pair in scored]
+
+        self._ordered_queue = pending
+        self._ordered_mode = mode
+        self.cursor = 0
+        return self._ordered_queue
+
+    def next_unique_items(self, count: int, order_mode: str, unique_only: bool = True) -> list[dict[str, Any]]:
+        queue = self._ensure_queue(order_mode)
+        picked: list[dict[str, Any]] = []
+        while self.cursor < len(queue) and len(picked) < count:
+            item = queue[self.cursor]
+            self.cursor += 1
+            ev_id = str(item.get("event_id") or "")
+            pax_key = self._pax_key(item)
+            if unique_only:
+                if ev_id in self._sent_event_ids:
+                    continue
+                if pax_key and pax_key in self._sent_pax_keys:
+                    continue
+            self._sent_event_ids.add(ev_id)
+            if pax_key:
+                self._sent_pax_keys.add(pax_key)
+            picked.append(item)
+        return picked
+
+    def remaining_unique(self) -> int:
+        if self._check_ins_cache is None:
+            meta = self.metadata()
+            total = int(meta.get("check_ins_count", 0)) if meta else 0
+            return max(0, total - len(self._sent_event_ids))
+        if self._ordered_queue is not None:
+            return max(0, len(self._ordered_queue) - self.cursor)
+        return max(0, len(self._check_ins_cache) - len(self._sent_event_ids))
 
     def invalidate_cache(self) -> None:
         self._check_ins_cache = None
+        self._ordered_queue = None
+        self._ordered_mode = None
+        self._sent_event_ids.clear()
+        self._sent_pax_keys.clear()
         self.cursor = 0
 
     def metadata(self) -> dict[str, Any] | None:
@@ -119,11 +217,15 @@ class DcsStreamState:
             "target_url": self.target_url,
             "interval_sec": self.interval_sec,
             "jitter_sec": self.jitter_sec,
+            "batch_size": self.batch_size,
+            "order_mode": self.order_mode,
+            "unique_only": self.unique_only,
             "cursor": self.cursor,
             "sent_total": self.sent_total,
             "accepted": self.accepted,
             "duplicates": self.duplicates,
             "errors": self.errors,
+            "remaining_unique": self.remaining_unique(),
             "last_sent_at": self.last_sent_at,
             "last_response": self.last_response,
             "dataset": self.metadata(),
@@ -164,16 +266,26 @@ async def _post_checkin(client: httpx.AsyncClient, target_url: str, api_key: str
 
 
 async def _stream_worker(max_events: int) -> None:
-    items = dcs_state.load_check_ins()
+    dcs_state.load_check_ins()
     sent_in_run = 0
     async with httpx.AsyncClient(timeout=15.0, trust_env=False) as client:
-        while dcs_state.running and dcs_state.cursor < len(items):
-            if max_events > 0 and sent_in_run >= max_events:
+        while dcs_state.running:
+            want = dcs_state.batch_size
+            if max_events > 0:
+                left = max_events - sent_in_run
+                if left <= 0:
+                    break
+                want = min(want, left)
+            batch = dcs_state.next_unique_items(want, dcs_state.order_mode, dcs_state.unique_only)
+            if not batch:
                 break
-            item = items[dcs_state.cursor]
-            dcs_state.cursor += 1
-            await _post_checkin(client, dcs_state.target_url, dcs_state.api_key, item)
-            sent_in_run += 1
+            if len(batch) == 1:
+                await _post_checkin(client, dcs_state.target_url, dcs_state.api_key, batch[0])
+            else:
+                await asyncio.gather(
+                    *(_post_checkin(client, dcs_state.target_url, dcs_state.api_key, item) for item in batch)
+                )
+            sent_in_run += len(batch)
             delay = max(0.05, dcs_state.interval_sec + random.uniform(-dcs_state.jitter_sec, dcs_state.jitter_sec))
             await asyncio.sleep(delay)
     dcs_state.running = False
@@ -280,10 +392,19 @@ async def start_stream(req: StreamStartRequest) -> dict[str, Any]:
     dcs_state.load_check_ins()
     if dcs_state.running:
         return {"status": "already_running", **dcs_state.snapshot()}
+    if dcs_state.remaining_unique() <= 0 and req.unique_only:
+        raise DomainError(
+            409,
+            "DATASET_EXHAUSTED",
+            "Все уникальные регистрации датасета уже отправлены. Нажмите «Сгенерировать датасет» для новой партии.",
+        )
     dcs_state.target_url = _resolve_target_url(req.target_url)
     dcs_state.api_key = _resolve_api_key(req.api_key)
     dcs_state.interval_sec = req.interval_sec
     dcs_state.jitter_sec = req.jitter_sec
+    dcs_state.batch_size = req.batch_size
+    dcs_state.order_mode = req.order_mode
+    dcs_state.unique_only = req.unique_only
     dcs_state.running = True
     dcs_state.task = asyncio.create_task(_stream_worker(req.max_events))
     return {"status": "started", **dcs_state.snapshot()}
@@ -297,16 +418,19 @@ async def stop_stream() -> dict[str, Any]:
     return {"status": "stopped", **dcs_state.snapshot()}
 
 
-@router.post("/send-one", summary="Отправить одну регистрацию (следующую из датасета или произвольный JSON)")
+@router.post("/send-one", summary="Отправить одну регистрацию (следующую уникальную из датасета или произвольный JSON)")
 async def send_one(req: SendOneRequest) -> dict[str, Any]:
     if req.custom_payload is not None:
         payload = req.custom_payload
     else:
-        items = dcs_state.load_check_ins()
-        if dcs_state.cursor >= len(items):
-            dcs_state.cursor = 0
-        payload = items[dcs_state.cursor]
-        dcs_state.cursor += 1
+        picked = dcs_state.next_unique_items(1, req.order_mode, req.unique_only)
+        if not picked:
+            raise DomainError(
+                409,
+                "DATASET_EXHAUSTED",
+                "Все уникальные регистрации датасета уже отправлены. Нажмите «Сгенерировать датасет» для новой партии.",
+            )
+        payload = picked[0]
     async with httpx.AsyncClient(timeout=15.0, trust_env=False) as client:
         res = await _post_checkin(client, _resolve_target_url(req.target_url), _resolve_api_key(req.api_key), payload)
     return {"sent_payload": payload, "result": res}
@@ -321,15 +445,15 @@ async def send_duplicate(req: SendOneRequest) -> dict[str, Any]:
     return {"sent_payload": dcs_state.last_event, "result": res}
 
 
-@router.post("/load-test", summary="Ускоренный нагрузочный прогон (проверка 20 000 регистраций/сутки)")
+@router.post("/load-test", summary="Ускоренный нагрузочный прогон уникальных регистраций")
 async def load_test(req: LoadTestRequest) -> dict[str, Any]:
-    items = dcs_state.load_check_ins()
-    start_idx = dcs_state.cursor
-    slice_items = items[start_idx : start_idx + req.count]
+    slice_items = dcs_state.next_unique_items(req.count, req.order_mode, req.unique_only)
     if not slice_items:
-        dcs_state.cursor = 0
-        slice_items = items[: req.count]
-    dcs_state.cursor += len(slice_items)
+        raise DomainError(
+            409,
+            "DATASET_EXHAUSTED",
+            "Все уникальные регистрации датасета уже отправлены. Нажмите «Сгенерировать датасет» для новой партии.",
+        )
 
     sem = asyncio.Semaphore(req.concurrency)
     latencies: list[float] = []
