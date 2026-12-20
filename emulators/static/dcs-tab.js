@@ -23,8 +23,8 @@
 
   function cfg() {
     return {
-      target_url: ($('dcs-target')?.value || 'http://127.0.0.1:8080').trim(),
-      api_key: ($('dcs-key')?.value || 'skycare-dcs-demo-key').trim(),
+      target_url: ($('dcs-target')?.value || '').trim(),
+      api_key: ($('dcs-key')?.value || '').trim(),
       interval_sec: parseFloat($('dcs-interval')?.value || '3.0'),
       jitter_sec: parseFloat($('dcs-jitter')?.value || '1.0'),
     };
@@ -55,7 +55,10 @@
   async function refreshBackendSnapshot() {
     try {
       const c = cfg();
-      const qs = new URLSearchParams({ target_url: c.target_url, api_key: c.api_key, limit: '8' });
+      const params = { limit: '8' };
+      if (c.target_url) params.target_url = c.target_url;
+      if (c.api_key) params.api_key = c.api_key;
+      const qs = new URLSearchParams(params);
       const snap = await req('/api/dcs/backend-snapshot?' + qs.toString());
       if (snap.connected && snap.stats) {
         const flCount = Number(snap.stats.flights_count ?? 0);
