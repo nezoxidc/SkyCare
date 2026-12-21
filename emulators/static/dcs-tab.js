@@ -267,7 +267,7 @@
   });
 
   $('btn-dcs-gen')?.addEventListener('click', async () => {
-    const winH = Math.max(1, Math.min(24, parseInt($('dcs-win-hours')?.value || '12', 10) || 12));
+    const winH = Math.max(1, Math.min(72, parseInt($('dcs-win-hours')?.value || '48', 10) || 48));
     const paxPer = Math.max(10, Math.min(300, parseInt($('dcs-pax-flight')?.value || '200', 10) || 200));
     showBanner('warn', `Генерация уникальных пассажиров (окно ${winH} ч МСК, до ${paxPer} пасс./рейс)…`);
     try {

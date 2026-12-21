@@ -349,7 +349,7 @@ def generate_all(
     checkins_days: int = 2,
     pax_per_flight: int = 200,
     seed: int = 42,
-    checkins_window_hours: int = 12,
+    checkins_window_hours: int = 48,
 ) -> dict:
     t0 = time.perf_counter()
     rng = random.Random(seed)
@@ -402,7 +402,7 @@ def main() -> None:
     ap.add_argument("--passengers", type=int, default=100_000)
     ap.add_argument("--days", type=int, default=90)
     ap.add_argument("--flights-per-day", type=int, default=100)
-    ap.add_argument("--checkins-window-hours", type=int, default=12)
+    ap.add_argument("--checkins-window-hours", type=int, default=48)
     ap.add_argument("--pax-per-flight", type=int, default=200)
     ap.add_argument("--seed", type=int, default=42)
     args = ap.parse_args()

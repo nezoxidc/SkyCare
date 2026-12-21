@@ -87,18 +87,26 @@ public class JdbcFlightRepository implements FlightRepository {
             ) d ON TRUE
             """;
 
+    public static final int DEFAULT_WINDOW_HOURS = 48;
+
     private final JdbcTemplate jdbc;
     private final Clock clock;
+    private final int windowHours;
     private final Map<String, Long> airlineCache = new ConcurrentHashMap<>();
     private final Map<String, Long> airportCache = new ConcurrentHashMap<>();
 
     public JdbcFlightRepository(JdbcTemplate jdbc) {
-        this(jdbc, MoscowTime.systemClock());
+        this(jdbc, MoscowTime.systemClock(), DEFAULT_WINDOW_HOURS);
     }
 
     public JdbcFlightRepository(JdbcTemplate jdbc, Clock clock) {
+        this(jdbc, clock, DEFAULT_WINDOW_HOURS);
+    }
+
+    public JdbcFlightRepository(JdbcTemplate jdbc, Clock clock, int windowHours) {
         this.jdbc = jdbc;
         this.clock = clock == null ? MoscowTime.systemClock() : clock;
+        this.windowHours = Math.max(1, windowHours);
     }
 
     private long ensureAirlineId(String rawCarrier) {
@@ -170,7 +178,7 @@ public class JdbcFlightRepository implements FlightRepository {
     public List<Flight> findAll() {
         LocalDateTime nowMsk = LocalDateTime.now(clock);
         OffsetDateTime fromMsk = MoscowTime.toOffsetDateTime(nowMsk);
-        OffsetDateTime toMsk = MoscowTime.toOffsetDateTime(nowMsk.plusHours(12));
+        OffsetDateTime toMsk = MoscowTime.toOffsetDateTime(nowMsk.plusHours(windowHours));
         return jdbc.query(
                 SELECT_BASE + """
                         WHERE COALESCE(d.new_departure_time, f.actual_departure, f.scheduled_departure) > ?
