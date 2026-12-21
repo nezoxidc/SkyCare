@@ -64,6 +64,6 @@ public class ScanService {
                 "Y",
                 "0001",
                 dcsPax.phone());
-        return query.details(registry.openOrRenew(flight, pass));
+        return query.details(registry.openOrReuseActive(flight, pass));
     }
 }

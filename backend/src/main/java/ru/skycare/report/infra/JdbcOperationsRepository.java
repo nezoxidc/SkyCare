@@ -100,7 +100,7 @@ public class JdbcOperationsRepository implements OperationsRepository {
                 SELECT b.id, '—' AS cell_number,
                        b.tag_number, b.baggage_type, p.full_name,
                        b.status, b.storage_status,
-                       (b.checked_in_at AT TIME ZONE 'UTC') AS ts
+                       (b.checked_in_at AT TIME ZONE 'Europe/Moscow') AS ts
                 FROM data.baggage b
                 JOIN data.passes p ON p.id = b.pass_id
                 ORDER BY b.id DESC
@@ -209,7 +209,7 @@ public class JdbcOperationsRepository implements OperationsRepository {
                        t.direction,
                        t.departure_location,
                        t.arrival_location,
-                       (MIN(t.departure_time) AT TIME ZONE 'UTC') AS dep_ts,
+                       (MIN(t.departure_time) AT TIME ZONE 'Europe/Moscow') AS dep_ts,
                        COALESCE(t.vehicle_number, '—') AS vehicle_number,
                        MAX(t.capacity) AS capacity,
                        MAX(t.status) AS status,

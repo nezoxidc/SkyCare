@@ -3,6 +3,7 @@ WORKDIR /app
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
+    TZ=Europe/Moscow \
     SKYCARE_BACKEND_URL=http://backend:8080 \
     SKYCARE_DCS_API_KEY=skycare-dcs-demo-key
 

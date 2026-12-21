@@ -7,6 +7,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import org.springframework.jdbc.core.JdbcTemplate;
+import ru.skycare.common.time.MoscowTime;
 import ru.skycare.entitlement.domain.ServiceType;
 import ru.skycare.journal.domain.JournalEntry;
 import ru.skycare.journal.domain.JournalEvent;
@@ -50,9 +51,9 @@ public class JdbcJournalRepository implements JournalRepository {
         String sql = """
                 SELECT d.id, d.flight_id, f.flight_number, d.delay_minutes,
                        d.reason,
-                       (d.recorded_at AT TIME ZONE 'UTC') AS ts,
+                       (d.recorded_at AT TIME ZONE 'Europe/Moscow') AS ts,
                        COALESCE(u.full_name, 'airline') AS actor,
-                       (d.new_departure_time AT TIME ZONE 'UTC') AS new_dep
+                       (d.new_departure_time AT TIME ZONE 'Europe/Moscow') AS new_dep
                 FROM data.delays d
                 JOIN data.flights f ON f.id = d.flight_id
                 LEFT JOIN dictionaries.users u ON u.id = d.recorded_by
@@ -67,7 +68,7 @@ public class JdbcJournalRepository implements JournalRepository {
             String reasonStr = (reason == null || reason.isBlank()) ? "" : " (" + reason + ")";
             return new JournalEntry(
                     "DB-DLY-" + rs.getLong("id"),
-                    ts == null ? LocalDateTime.now() : ts.toLocalDateTime(),
+                    ts == null ? MoscowTime.now() : ts.toLocalDateTime(),
                     JournalEvent.FLIGHT_DELAY_UPDATED,
                     null,
                     null,
@@ -83,7 +84,7 @@ public class JdbcJournalRepository implements JournalRepository {
         String sql = """
                 SELECT p.id, p.flight_id, f.flight_number, p.full_name,
                        COALESCE(p.seat_number, '—') AS seat,
-                       (p.scanned_at AT TIME ZONE 'UTC') AS scanned_ts
+                       (p.scanned_at AT TIME ZONE 'Europe/Moscow') AS scanned_ts
                 FROM data.passes p
                 JOIN data.flights f ON f.id = p.flight_id
                 WHERE p.scanned_at IS NOT NULL
@@ -94,7 +95,7 @@ public class JdbcJournalRepository implements JournalRepository {
             Timestamp scannedTs = rs.getTimestamp("scanned_ts");
             return new JournalEntry(
                     "DB-PASS-" + rs.getLong("id"),
-                    scannedTs == null ? LocalDateTime.now() : scannedTs.toLocalDateTime(),
+                    scannedTs == null ? MoscowTime.now() : scannedTs.toLocalDateTime(),
                     JournalEvent.CASE_CREATED,
                     null,
                     null,
@@ -110,7 +111,7 @@ public class JdbcJournalRepository implements JournalRepository {
         String sql = """
                 SELECT h.id, h.name AS hotel_name, h.hotel_status,
                        p.flight_id, f.flight_number, p.full_name,
-                       (COALESCE(p.scanned_at, f.scheduled_departure) AT TIME ZONE 'UTC') AS ts
+                       (COALESCE(p.scanned_at, f.scheduled_departure) AT TIME ZONE 'Europe/Moscow') AS ts
                 FROM dictionaries.hotels h
                 JOIN data.passes p ON p.id = h.pass_id
                 JOIN data.flights f ON f.id = p.flight_id
@@ -135,7 +136,7 @@ public class JdbcJournalRepository implements JournalRepository {
             long id = rs.getLong("id");
             return new JournalEntry(
                     "DB-HTL-" + id,
-                    ts == null ? LocalDateTime.now() : ts.toLocalDateTime(),
+                    ts == null ? MoscowTime.now() : ts.toLocalDateTime(),
                     ev,
                     null,
                     "DB-HTL-" + id,
@@ -151,7 +152,7 @@ public class JdbcJournalRepository implements JournalRepository {
         String sql = """
                 SELECT t.id, COALESCE(t.vehicle_number, '—') AS vehicle_number, t.transfer_status,
                        p.flight_id, f.flight_number, p.full_name,
-                       (COALESCE(p.scanned_at, t.departure_time, f.scheduled_departure) AT TIME ZONE 'UTC') AS ts
+                       (COALESCE(p.scanned_at, t.departure_time, f.scheduled_departure) AT TIME ZONE 'Europe/Moscow') AS ts
                 FROM data.transfers t
                 JOIN data.passes p ON p.id = t.pass_id
                 JOIN data.flights f ON f.id = p.flight_id
@@ -176,7 +177,7 @@ public class JdbcJournalRepository implements JournalRepository {
             long id = rs.getLong("id");
             return new JournalEntry(
                     "DB-TRN-" + id,
-                    ts == null ? LocalDateTime.now() : ts.toLocalDateTime(),
+                    ts == null ? MoscowTime.now() : ts.toLocalDateTime(),
                     ev,
                     null,
                     "DB-TRN-" + id,
@@ -191,7 +192,7 @@ public class JdbcJournalRepository implements JournalRepository {
     private List<JournalEntry> loadBaggageFromDb() {
         String sql = """
                 SELECT b.id, b.tag_number, b.storage_status,
-                       (COALESCE(b.checked_out_at, b.checked_in_at, p.scanned_at, f.scheduled_departure) AT TIME ZONE 'UTC') AS ts,
+                       (COALESCE(b.checked_out_at, b.checked_in_at, p.scanned_at, f.scheduled_departure) AT TIME ZONE 'Europe/Moscow') AS ts,
                        p.flight_id, f.flight_number, p.full_name
                 FROM data.baggage b
                 JOIN data.passes p ON p.id = b.pass_id
@@ -207,7 +208,7 @@ public class JdbcJournalRepository implements JournalRepository {
             String verb = "returned".equals(st) ? "Багаж выдан" : "Багаж принят на хранение";
             return new JournalEntry(
                     "DB-BAG-" + rs.getLong("id"),
-                    ts == null ? LocalDateTime.now() : ts.toLocalDateTime(),
+                    ts == null ? MoscowTime.now() : ts.toLocalDateTime(),
                     ev,
                     null,
                     "DB-BAG-" + rs.getLong("id"),

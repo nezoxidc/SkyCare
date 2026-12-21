@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import threading
-from datetime import datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, Query
 from pydantic import BaseModel, Field
 
 from app.store import DomainError
+from app.time_utils import now_msk_naive
 
 router = APIRouter(prefix="/api/transfers", tags=["Трансферы (API)"])
 
@@ -278,7 +278,7 @@ class TransferStore:
                 "flight_number": req.flight_number.strip() if req.flight_number else None,
                 "pnr": req.pnr.strip().upper() if req.pnr else None,
                 "status": "assigned",
-                "created_at": datetime.now().isoformat(timespec="seconds"),
+                "created_at": now_msk_naive().isoformat(timespec="seconds"),
             }
             self.assignments.insert(0, record)
             return dict(record)

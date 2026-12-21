@@ -1,5 +1,6 @@
 package ru.skycare.notification.application;
 
+import java.time.LocalDate;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -56,28 +57,71 @@ public class NotificationDispatcher implements NotificationGateway {
 
     @Override
     public void send(String channel, String recipient, String message, String flightNumber, String caseId) {
+        sendRich(channel, recipient, message, flightNumber, caseId, Map.of());
+    }
+
+    @Override
+    public void sendRich(String channel, String recipient, String message, String flightNumber,
+                         String caseId, Map<String, Object> extraMetadata) {
         String safeRecipient = recipient == null || recipient.isBlank() ? "passenger" : recipient.trim();
-        String phone = looksLikePhone(safeRecipient) ? safeRecipient : null;
-        String eventType = (caseId != null && !caseId.isBlank()) ? "service_issued" : "flight_delay";
-        String title = (caseId != null && !caseId.isBlank())
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        metadata.put("legacy_channel", channel == null || channel.isBlank() ? "sms" : channel.trim());
+        if (extraMetadata != null) {
+            for (Map.Entry<String, Object> entry : extraMetadata.entrySet()) {
+                if (entry.getKey() != null && entry.getValue() != null) {
+                    metadata.put(entry.getKey(), entry.getValue());
+                }
+            }
+        }
+
+        String explicitPhone = metadata.get("phone") instanceof String s && !s.isBlank() ? s.trim() : null;
+        String phone = explicitPhone != null ? explicitPhone : (looksLikePhone(safeRecipient) ? safeRecipient : null);
+
+        String explicitEventType = metadata.get("event_type") instanceof String s && !s.isBlank() ? s.trim() : null;
+        String eventType = explicitEventType != null
+                ? explicitEventType
+                : ((caseId != null && !caseId.isBlank()) ? "service_issued" : "flight_delay");
+
+        String title = "service_issued".equals(eventType)
                 ? "SkyCare: оформлена услуга"
                 : "SkyCare: задержка рейса" + (flightNumber != null && !flightNumber.isBlank() ? " " + flightNumber : "");
 
-        Map<String, Object> metadata = new LinkedHashMap<>();
-        metadata.put("legacy_channel", channel == null || channel.isBlank() ? "sms" : channel.trim());
-        if (caseId != null && !caseId.isBlank()) {
-            metadata.put("case_id", caseId);
+        metadata.putIfAbsent("event_type", eventType);
+        if (flightNumber != null && !flightNumber.isBlank()) {
+            metadata.putIfAbsent("flight_number", flightNumber.trim());
         }
+        if (caseId != null && !caseId.isBlank()) {
+            metadata.put("case_id", caseId.trim());
+        }
+        if (phone != null) {
+            metadata.put("phone", phone);
+        }
+
+        LocalDate flightDate = extractFlightDate(metadata.get("flight_date"));
 
         dispatch(new NotificationMessage(
                 safeRecipient,
                 phone,
                 flightNumber,
-                null,
+                flightDate,
                 eventType,
                 title,
                 message,
                 metadata));
+    }
+
+    private static LocalDate extractFlightDate(Object raw) {
+        if (raw instanceof LocalDate ld) {
+            return ld;
+        }
+        if (raw instanceof String s && !s.isBlank()) {
+            try {
+                return LocalDate.parse(s.trim());
+            } catch (Exception ignored) {
+                return null;
+            }
+        }
+        return null;
     }
 
     private boolean isSelected(NotificationChannel ch) {

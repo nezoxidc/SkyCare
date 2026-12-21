@@ -1,6 +1,7 @@
 package ru.skycare.flight.domain;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
@@ -18,4 +19,10 @@ public interface FlightRepository {
 
     /** Пакетная загрузка рейсов сотрудником авиакомпании. */
     int upsertBatch(List<Flight> flights);
+
+    /**
+     * Удаляет рейсы, чьё эффективное время вылета COALESCE(actual_departure, scheduled_departure) <= cutoff (МСК),
+     * и возвращает доменные идентификаторы удалённых рейсов (например, FL-42).
+     */
+    List<String> deleteDepartedBefore(LocalDateTime cutoff);
 }

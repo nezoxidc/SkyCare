@@ -1,10 +1,12 @@
 package ru.skycare.caseflow.infra;
 
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import org.springframework.stereotype.Repository;
 import ru.skycare.caseflow.domain.Case;
 import ru.skycare.caseflow.domain.CaseRepository;
@@ -61,6 +63,27 @@ public class InMemoryCaseRepository implements CaseRepository {
     public synchronized void save(Case c) {
         byId.put(c.id(), c);
         index(c);
+    }
+
+    @Override
+    public synchronized int deleteByFlightIds(Collection<String> flightIds) {
+        if (flightIds == null || flightIds.isEmpty()) {
+            return 0;
+        }
+        Set<String> targets = Set.copyOf(flightIds);
+        List<Case> toRemove = byId.values().stream()
+                .filter(c -> targets.contains(c.flightId()))
+                .toList();
+        for (Case c : toRemove) {
+            byId.remove(c.id());
+            byKey.remove(c.key());
+            String tok = tokenByCaseId.remove(c.id());
+            if (tok != null) {
+                byToken.remove(tok);
+            }
+            byToken.remove(c.token());
+        }
+        return toRemove.size();
     }
 
     private void index(Case c) {

@@ -9,7 +9,9 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.scheduling.annotation.EnableScheduling;
 import ru.skycare.admin.application.BarcodeProxyClient;
+import ru.skycare.common.time.MoscowTime;
 import ru.skycare.admin.infra.HttpBarcodeProxyClient;
 import ru.skycare.caseflow.application.CaseSettings;
 import ru.skycare.caseflow.domain.ServiceOrderRepository;
@@ -39,6 +41,7 @@ import ru.skycare.report.infra.JdbcOperationsRepository;
 
 /** Связывает настройки из файла с типами модулей: сами модули про Spring-конфигурацию ничего не знают. */
 @Configuration
+@EnableScheduling
 @EnableConfigurationProperties({
         RulesProperties.class, CaseProperties.class, DcsProperties.class,
         NotificationProperties.class, NotificationChannelProperties.class,
@@ -46,10 +49,10 @@ import ru.skycare.report.infra.JdbcOperationsRepository;
 })
 public class AppConfig {
 
-    /** Всё время в приложении берётся из этих часов — так сроки токенов и даты проверяются тестами. */
+    /** Всё время в приложении берётся из этих часов в часовом поясе Europe/Moscow (МСК). */
     @Bean
     public Clock clock() {
-        return Clock.systemDefaultZone();
+        return MoscowTime.systemClock();
     }
 
     @Bean
@@ -83,9 +86,9 @@ public class AppConfig {
      * В изолированных тестах без БД используется InMemoryFlightRepository.
      */
     @Bean
-    public FlightRepository flightRepository(ObjectProvider<JdbcTemplate> jdbcProvider) {
+    public FlightRepository flightRepository(ObjectProvider<JdbcTemplate> jdbcProvider, Clock clock) {
         JdbcTemplate jdbc = jdbcProvider.getIfAvailable();
-        return jdbc != null ? new JdbcFlightRepository(jdbc) : new InMemoryFlightRepository();
+        return jdbc != null ? new JdbcFlightRepository(jdbc, clock) : new InMemoryFlightRepository(clock);
     }
 
     @Bean

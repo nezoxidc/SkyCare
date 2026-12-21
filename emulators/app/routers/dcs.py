@@ -7,7 +7,7 @@ import random
 import statistics
 import time
 from collections import Counter
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +17,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from app.store import DomainError
+from app.time_utils import now_msk_naive, parse_msk_naive
 
 router = APIRouter(prefix="/api/dcs", tags=["Поставщик данных DCS (S7)"])
 
@@ -144,25 +145,49 @@ class DcsStreamState:
         if self._ordered_queue is not None and self._ordered_mode == mode:
             return self._ordered_queue
 
-        # Оставляем ещё не отправленные события и перестраиваем порядок по выбранному режиму
+        # Оставляем ещё не отправленные события и перестраиваем порядок по выбранному режиму (МСК)
         pending = [it for it in items if str(it.get("event_id") or "") not in self._sent_event_ids]
-        if mode == "strict_nearest":
-            pending.sort(key=lambda it: (self._sched_of(it), str(it.get("sequence_number") or "")))
-        elif mode == "random":
-            random.shuffle(pending)
-        else:
-            # nearest_first: приоритезируем ближайшие вылеты с естественным разбросом
-            now_iso = datetime.utcnow().replace(microsecond=0)
-            scored: list[tuple[float, dict[str, Any]]] = []
+        now_dt = now_msk_naive()
+
+        if mode in ("nearest_first", "strict_nearest"):
+            win_end = now_dt + timedelta(hours=12)
+            upcoming_in_window: list[tuple[datetime, dict[str, Any]]] = []
+            upcoming_later: list[tuple[datetime | None, dict[str, Any]]] = []
             for it in pending:
                 try:
-                    dt = datetime.fromisoformat(self._sched_of(it).replace("Z", ""))
-                    mins = max(1.0, (dt - now_iso).total_seconds() / 60.0)
+                    dt = parse_msk_naive(self._sched_of(it))
                 except Exception:
-                    mins = 360.0
-                scored.append((mins + random.expovariate(1.0 / 70.0), it))
-            scored.sort(key=lambda pair: pair[0])
-            pending = [pair[1] for pair in scored]
+                    dt = None
+                if dt is None:
+                    upcoming_later.append((None, it))
+                elif dt > now_dt:
+                    if dt <= win_end:
+                        upcoming_in_window.append((dt, it))
+                    else:
+                        upcoming_later.append((dt, it))
+
+            if upcoming_in_window or upcoming_later:
+                if mode == "strict_nearest":
+                    upcoming_in_window.sort(key=lambda pair: (pair[0], str(pair[1].get("sequence_number") or "")))
+                    upcoming_later.sort(
+                        key=lambda pair: (pair[0] or datetime.max, str(pair[1].get("sequence_number") or ""))
+                    )
+                    pending = [pair[1] for pair in upcoming_in_window] + [pair[1] for pair in upcoming_later]
+                else:
+                    # nearest_first: приоритезируем ближайшие вылеты в 12-часовом окне (МСК) с естественным разбросом
+                    def _score_bucket(bucket: list[tuple[datetime | None, dict[str, Any]]]) -> list[dict[str, Any]]:
+                        scored: list[tuple[float, dict[str, Any]]] = []
+                        for dt, it in bucket:
+                            mins = max(1.0, (dt - now_dt).total_seconds() / 60.0) if dt is not None else 360.0
+                            scored.append((mins + random.expovariate(1.0 / 70.0), it))
+                        scored.sort(key=lambda pair: pair[0])
+                        return [pair[1] for pair in scored]
+
+                    pending = _score_bucket(upcoming_in_window) + _score_bucket(upcoming_later)
+            elif mode == "strict_nearest":
+                pending.sort(key=lambda it: (self._sched_of(it), str(it.get("sequence_number") or "")))
+        else:
+            random.shuffle(pending)
 
         self._ordered_queue = pending
         self._ordered_mode = mode
@@ -247,7 +272,7 @@ async def _post_checkin(client: httpx.AsyncClient, target_url: str, api_key: str
         body = r.json() if r.content else None
         dcs_state.sent_total += 1
         dcs_state.last_event = payload
-        dcs_state.last_sent_at = datetime.now().isoformat(timespec="seconds")
+        dcs_state.last_sent_at = now_msk_naive().isoformat(timespec="seconds")
         if r.status_code == 200:
             dcs_state.accepted += 1
         elif r.status_code == 409:
@@ -363,7 +388,20 @@ async def push_flights(req: PushFlightsRequest) -> dict[str, Any]:
     p = GEN_DIR / "flights.json"
     if not p.exists():
         raise DomainError(404, "DATASET_NOT_GENERATED", "Сначала сгенерируйте датасет (POST /api/dcs/dataset/generate)")
-    flights = json.loads(p.read_text(encoding="utf-8"))[: req.limit]
+    all_flights = json.loads(p.read_text(encoding="utf-8"))
+    now_dt = now_msk_naive()
+    upcoming_flights: list[dict[str, Any]] = []
+    for fl in all_flights:
+        raw_dep = fl.get("scheduled_departure")
+        if not raw_dep:
+            upcoming_flights.append(fl)
+            continue
+        try:
+            if parse_msk_naive(str(raw_dep)) > now_dt:
+                upcoming_flights.append(fl)
+        except Exception:
+            upcoming_flights.append(fl)
+    flights = (upcoming_flights if upcoming_flights else all_flights)[: req.limit]
     base = _resolve_target_url(req.target_url)
     key = _resolve_api_key(req.api_key)
     saved = 0
@@ -483,7 +521,7 @@ async def load_test(req: LoadTestRequest) -> dict[str, Any]:
     dcs_state.accepted += statuses.get("200", 0)
     dcs_state.duplicates += statuses.get("409", 0)
     dcs_state.errors += sum(v for k, v in statuses.items() if k not in ("200", "409"))
-    dcs_state.last_sent_at = datetime.now().isoformat(timespec="seconds")
+    dcs_state.last_sent_at = now_msk_naive().isoformat(timespec="seconds")
 
     elapsed = time.perf_counter() - started
     latencies.sort()

@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import threading
-from datetime import datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, Query
 from pydantic import BaseModel, Field
 
 from app.store import DomainError
+from app.time_utils import now_msk_naive
 
 router = APIRouter(prefix="/api/baggage", tags=["Камера хранения / Багаж (API)"])
 
@@ -257,7 +257,7 @@ class BaggageStore:
             weight = float(req.weight_kg) if req.weight_kg is not None else 15.0
             baggage_type = (req.baggage_type or "").strip() or "checked"
             passenger_name = req.passenger_name.strip()
-            checked_in_at = datetime.now().isoformat(timespec="seconds")
+            checked_in_at = now_msk_naive().isoformat(timespec="seconds")
 
             selected["status"] = "occupied"
             selected["occupant_name"] = passenger_name
@@ -288,7 +288,7 @@ class BaggageStore:
                 raise DomainError(404, "STORAGE_NOT_FOUND", f"Запись хранения {storage_id} не найдена")
             if target["status"] == "stored":
                 target["status"] = "returned"
-                target["released_at"] = datetime.now().isoformat(timespec="seconds")
+                target["released_at"] = now_msk_naive().isoformat(timespec="seconds")
                 cell = self._find_cell(target["cell_id"])
                 if cell is not None and cell["status"] == "occupied":
                     cell["status"] = "available"

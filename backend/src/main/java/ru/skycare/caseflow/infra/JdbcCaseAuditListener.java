@@ -7,7 +7,6 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Locale;
@@ -28,6 +27,7 @@ import ru.skycare.caseflow.domain.ServiceOrderEvents.ServiceCompleted;
 import ru.skycare.caseflow.domain.ServiceOrderEvents.ServiceIssued;
 import ru.skycare.caseflow.domain.ServiceOrderEvents.ServiceRedeemed;
 import ru.skycare.caseflow.domain.ServiceOrderRepository;
+import ru.skycare.common.time.MoscowTime;
 import ru.skycare.entitlement.domain.ServiceType;
 import ru.skycare.partner.client.application.PartnerEmulatorClient;
 import ru.skycare.partner.client.application.PartnerEmulatorClient.RemoteHotel;
@@ -80,7 +80,7 @@ public class JdbcCaseAuditListener {
             List<PassRef> rows = jdbc.query(
                     """
                     SELECT p.id, p.flight_id,
-                           (f.scheduled_departure AT TIME ZONE 'UTC')::date AS flight_date,
+                           (f.scheduled_departure AT TIME ZONE 'Europe/Moscow')::date AS flight_date,
                            TRIM(dep.iata_code) AS airport_iata,
                            dep.name AS airport_name,
                            dep.city AS airport_city
@@ -106,7 +106,7 @@ public class JdbcCaseAuditListener {
                 rows = jdbc.query(
                         """
                         SELECT p.id, p.flight_id,
-                               (f.scheduled_departure AT TIME ZONE 'UTC')::date AS flight_date,
+                               (f.scheduled_departure AT TIME ZONE 'Europe/Moscow')::date AS flight_date,
                                TRIM(dep.iata_code) AS airport_iata,
                                dep.name AS airport_name,
                                dep.city AS airport_city
@@ -404,15 +404,15 @@ public class JdbcCaseAuditListener {
             } catch (Exception ignored) { }
             try {
                 LocalDateTime ldt = LocalDateTime.parse(s.replace(' ', 'T'));
-                return Timestamp.from(ldt.toInstant(ZoneOffset.UTC));
+                return MoscowTime.toTimestamp(ldt);
             } catch (Exception ignored) { }
             try {
                 LocalDateTime ldt = LocalDateTime.parse(s, DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"));
-                return Timestamp.from(ldt.toInstant(ZoneOffset.UTC));
+                return MoscowTime.toTimestamp(ldt);
             } catch (Exception ignored) { }
             try {
                 LocalTime lt = LocalTime.parse(s);
-                return Timestamp.from(LocalDate.now(ZoneOffset.UTC).atTime(lt).toInstant(ZoneOffset.UTC));
+                return MoscowTime.toTimestamp(MoscowTime.today().atTime(lt));
             } catch (Exception ignored) { }
         }
         return Timestamp.from(Instant.now().plusSeconds(1800));

@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import threading
-from datetime import date, datetime, timedelta
+from datetime import timedelta
 from typing import Any
 
 from fastapi import APIRouter, Query
 from pydantic import BaseModel, Field
 
 from app.store import DomainError
+from app.time_utils import now_msk_naive, today_msk
 
 router = APIRouter(prefix="/api/hotels", tags=["Отели (PMS API)"])
 
@@ -247,7 +248,7 @@ class HotelStore:
                     "Нет свободных номеров в доступных отелях-партнёрах",
                 )
 
-            today = date.today()
+            today = today_msk()
             check_in = (req.check_in or today.isoformat()).strip()
             check_out = (req.check_out or (today + timedelta(days=1)).isoformat()).strip()
 
@@ -267,7 +268,7 @@ class HotelStore:
                 "check_in": check_in,
                 "check_out": check_out,
                 "status": "booked",
-                "created_at": datetime.now().isoformat(timespec="seconds"),
+                "created_at": now_msk_naive().isoformat(timespec="seconds"),
             }
             self.bookings.insert(0, record)
             return dict(record)
