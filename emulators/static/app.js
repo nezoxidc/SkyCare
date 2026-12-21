@@ -1,4 +1,5 @@
 (() => {
+  const EMU_BASE = window.location.pathname.startsWith('/emulators-gate') ? '/emulators-gate' : '';
   let state = null;
   let activeTab = 'dcs';
   let activeLogFilter = '';
@@ -78,7 +79,7 @@
   // ---- Renderers ----
   async function renderNotifications() {
     try {
-      const data = await api('/api/notifications');
+      const data = await api(`${EMU_BASE}/api/notifications`);
       if ($('count-notif')) $('count-notif').textContent = data.count || 0;
       if ($('toggle-notif-unavail')) $('toggle-notif-unavail').checked = !!data.simulate_unavailable;
       if ($('wrap-notif-unavail')) $('wrap-notif-unavail').classList.toggle('active-alert', !!data.simulate_unavailable);
@@ -156,7 +157,7 @@
 
   async function refresh() {
     try {
-      state = await api('/api/admin/state');
+      state = await api(`${EMU_BASE}/api/admin/state`);
       renderLogs();
     } catch {
       // silent during background poll
@@ -171,7 +172,7 @@
   $('form-notif')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     try {
-      await api('/api/notifications/send', {
+      await api(`${EMU_BASE}/api/notifications/send`, {
         method: 'POST',
         body: JSON.stringify({
           channel: $('notif-channel').value,
@@ -188,7 +189,7 @@
 
   $('toggle-notif-unavail')?.addEventListener('change', async (e) => {
     try {
-      await api('/api/notifications/settings', {
+      await api(`${EMU_BASE}/api/notifications/settings`, {
         method: 'PUT',
         body: JSON.stringify({ simulate_unavailable: e.target.checked }),
       });
@@ -211,7 +212,7 @@
 
   $('btn-clear-logs')?.addEventListener('click', async () => {
     try {
-      await api('/api/logs', { method: 'DELETE' });
+      await api(`${EMU_BASE}/api/logs`, { method: 'DELETE' });
       openLogIds.clear();
       showToast('Журнал очищен');
       await refresh();
@@ -220,7 +221,7 @@
     }
   });
 
-  window.skycareApp = { $, esc, api, showToast, formatTime, refresh };
+  window.skycareApp = { EMU_BASE, $, esc, api, showToast, formatTime, refresh };
   window.skycareRefresh = refresh;
 
   refresh();

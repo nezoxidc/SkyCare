@@ -1049,6 +1049,104 @@
   .table tbody tr:hover td { background: #FAFBFC; }
   .table tr:last-child td { border-bottom: 0; }
 
+  /* Barcode generator & flight passenger helpers */
+  .btn-out-emu {
+    border: 1px solid rgba(255, 255, 255, 0.34);
+    background: rgba(255, 255, 255, 0.12);
+    color: #FFFFFF;
+    font-size: 12.5px;
+    font-weight: 600;
+    padding: 7px 14px;
+    border-radius: var(--r-md);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    white-space: nowrap;
+    transition: background 0.14s ease, border-color 0.14s ease;
+  }
+  .btn-out-emu:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.22);
+    border-color: rgba(255, 255, 255, 0.55);
+  }
+  .btn-out-emu:disabled { opacity: 0.55; cursor: not-allowed; }
+
+  .btn-barcode {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 5px 10px;
+    border-radius: var(--r-sm);
+    border: 1px solid var(--border-strong);
+    background: var(--white);
+    color: var(--navy);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+  }
+  .btn-barcode:hover {
+    background: var(--ice);
+    border-color: var(--navy);
+  }
+
+  .barcode-stage {
+    background: #FFFFFF;
+    border: 1px solid var(--border);
+    border-radius: var(--r-lg);
+    padding: 36px 28px;
+    min-height: 240px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    text-align: center;
+  }
+  .barcode-img {
+    display: block;
+    max-width: 100%;
+    height: auto;
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+  }
+  .barcode-img.fmt-pdf417 {
+    width: 100%;
+    max-width: 520px;
+    min-height: 92px;
+    object-fit: contain;
+  }
+  .barcode-img.fmt-qr,
+  .barcode-img.fmt-aztec {
+    width: 240px;
+    height: 240px;
+    object-fit: contain;
+  }
+
+  .channel-item {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 14px 16px;
+    border-radius: var(--r-md);
+    background: var(--white);
+    border: 1px solid var(--border);
+  }
+  .channel-item strong {
+    display: block;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--navy);
+  }
+  .channel-item p {
+    margin: 3px 0 0;
+    font-size: 12.5px;
+    color: var(--muted);
+    line-height: 1.45;
+  }
+
   /* Toast */
   .toast-wrap {
     position: fixed;
@@ -1127,8 +1225,12 @@
     x:      `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>`,
     logout: `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></svg>`,
     ticket: `<svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v1.5a2 2 0 0 0 0 3V15a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-1.5a2 2 0 0 0 0-3Z"/><path d="M9 7v10"/></svg>`,
-    phone:  `<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M10.5 18h3"/></svg>`,
-    copy:   `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>`
+    phone:    `<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M10.5 18h3"/></svg>`,
+    copy:     `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>`,
+    external: `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6"/><path d="M10 14 20 4"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>`,
+    barcode:  `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M3 5v14M7 5v14M10 5v14M14 5v14M17 5v14M21 5v14"/></svg>`,
+    download: `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v12m0 0-4-4m4 4 4-4"/><path d="M5 20h14"/></svg>`,
+    bell:     `<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>`
   };
 
   /* =========================================================
@@ -1181,6 +1283,8 @@
       cases: [],
       journal: [],
       adminPasses: [],
+      notificationChannels: [],
+      emulatorBusy: false,
 
       // Passenger screen state
       heroPnrInput: '',
@@ -1198,12 +1302,26 @@
       flightSearch: '',
       flightStatusFilter: 'all',
       selectedFlightId: null,
+      flightPassengers: {},
+      flightPaxLoading: false,
+      flightPaxError: null,
+      flightPaxSearch: '',
       delayTimeDraft: '',
       delayNextDayDraft: false,
       delayCommentDraft: '',
       journalFlightFilter: 'ALL',
       journalCatFilter: 'all',
-      passSearch: ''
+      passSearch: '',
+
+      // Admin barcode generator (/admin/barcodes)
+      barcodeSearch: '',
+      barcodeData: '',
+      barcodeFormat: 'pdf417',
+      barcodeMeta: null,
+      barcodeImgUrl: null,
+      barcodeLoading: false,
+      barcodeError: null,
+      barcodeReqSeq: 0
     };
   }
 
@@ -1328,20 +1446,24 @@
     if (clean === '/admin') return { view: 'staff-app', roleScope: 'admin', tab: 'overview' };
     if (clean === '/admin/flights') return { view: 'staff-app', roleScope: 'admin', tab: 'flights' };
     if (clean === '/admin/passes') return { view: 'staff-app', roleScope: 'admin', tab: 'passes' };
+    if (clean === '/admin/barcodes') return { view: 'staff-app', roleScope: 'admin', tab: 'barcodes' };
     if (clean === '/admin/journal') return { view: 'staff-app', roleScope: 'admin', tab: 'journal' };
     if (clean === '/admin/rules') return { view: 'staff-app', roleScope: 'admin', tab: 'rules' };
     return { view: 'not-found' };
   }
 
   function updateDocumentTitle(matched) {
+    const staffTitle = matched.tab === 'barcodes'
+      ? 'Генератор штрихкодов — SkyCare'
+      : matched.roleScope === 'airline_staff'
+        ? 'Кабинет авиакомпании — SkyCare'
+        : 'Центр управления — SkyCare';
     const titles = {
       'landing': 'SkyCare — помощь пассажирам при задержке рейса',
       'passenger': 'Проверка бронирования — SkyCare',
       'passenger-case': `Обращение ${matched.caseId || ''} — SkyCare`,
       'staff-login': 'Вход для сотрудников — SkyCare',
-      'staff-app': matched.roleScope === 'airline_staff'
-        ? 'Кабинет авиакомпании — SkyCare'
-        : 'Центр управления — SkyCare',
+      'staff-app': staffTitle,
       'not-found': 'Страница не найдена — SkyCare'
     };
     document.title = titles[matched.view] || 'SkyCare';
@@ -1697,12 +1819,20 @@
       ];
       if (role === 'admin') {
         extraCalls.push(apiReq('/api/v1/integrations/dcs/check-ins?limit=100', { token: state.authToken }));
+        extraCalls.push(apiReq('/api/v1/admin/notifications/channels', { token: state.authToken }));
       }
-      const [opsRes, statsRes, passesRes] = await Promise.allSettled(extraCalls);
+      const [opsRes, statsRes, passesRes, chRes] = await Promise.allSettled(extraCalls);
       if (opsRes && opsRes.status === 'fulfilled') state.ops = opsRes.value;
       if (statsRes && statsRes.status === 'fulfilled') state.dcsStats = statsRes.value;
       if (passesRes && passesRes.status === 'fulfilled' && Array.isArray(passesRes.value)) {
         state.adminPasses = passesRes.value;
+      }
+      if (chRes && chRes.status === 'fulfilled') {
+        const raw = chRes.value;
+        state.notificationChannels = Array.isArray(raw) ? raw : (Array.isArray(raw?.channels) ? raw.channels : (Array.isArray(raw?.items) ? raw.items : []));
+      }
+      if (state.selectedFlightId) {
+        loadFlightPassengers(state.selectedFlightId);
       }
     } catch (e) {
       if (e.status === 401) {
@@ -1836,12 +1966,172 @@
       ];
     }
     return [
-      { id: 'overview', path: '/admin',         label: 'Обзор' },
-      { id: 'flights',  path: '/admin/flights', label: 'Рейсы' },
-      { id: 'passes',   path: '/admin/passes',  label: 'Посадочные' },
-      { id: 'journal',  path: '/admin/journal', label: 'Журнал' },
-      { id: 'rules',    path: '/admin/rules',   label: 'Правила ФАП-82' }
+      { id: 'overview', path: '/admin',          label: 'Обзор' },
+      { id: 'flights',  path: '/admin/flights',  label: 'Рейсы' },
+      { id: 'passes',   path: '/admin/passes',   label: 'Посадочные' },
+      { id: 'barcodes', path: '/admin/barcodes', label: 'Штрихкоды' },
+      { id: 'journal',  path: '/admin/journal',  label: 'Журнал' },
+      { id: 'rules',    path: '/admin/rules',    label: 'Правила ФАП-82' }
     ];
+  }
+
+  function revokeBarcodeUrl() {
+    if (state.barcodeImgUrl) {
+      try { URL.revokeObjectURL(state.barcodeImgUrl); } catch {}
+      state.barcodeImgUrl = null;
+    }
+  }
+
+  async function openEmulators() {
+    if (state.currentStaff?.role !== 'admin' || !state.authToken || state.emulatorBusy) return;
+    state.emulatorBusy = true;
+    const btn = document.getElementById('btn-open-emulators');
+    if (btn) btn.disabled = true;
+    try {
+      const r = await fetch(buildRequestUrl('/api/v1/admin/emulators/session'), {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { Authorization: 'Bearer ' + state.authToken }
+      });
+      if (!r.ok) {
+        let msg = `HTTP ${r.status}`;
+        try {
+          const data = await r.json();
+          msg = data?.error?.message || data?.detail || msg;
+        } catch {}
+        throw new Error(msg);
+      }
+      const win = window.open('/emulators-gate/', '_blank');
+      if (!win) {
+        toast('Браузер заблокировал новую вкладку — разрешите всплывающие окна для сайта', 'orange');
+      } else {
+        toast('Открываем панель эмуляторов', 'ok');
+      }
+    } catch (e) {
+      toast(e.message || 'Не удалось открыть панель эмуляторов', 'err');
+    } finally {
+      state.emulatorBusy = false;
+      const b = document.getElementById('btn-open-emulators');
+      if (b) b.disabled = false;
+    }
+  }
+
+  async function loadFlightPassengers(flightId) {
+    if (!flightId || !state.liveMode || !state.authToken || !state.currentStaff) return;
+    state.flightPaxLoading = true;
+    state.flightPaxError = null;
+    try {
+      const res = await apiReq(`/api/v1/flights/${encodeURIComponent(flightId)}/passengers`, { token: state.authToken });
+      const list = Array.isArray(res) ? res : (Array.isArray(res?.passengers) ? res.passengers : (Array.isArray(res?.items) ? res.items : []));
+      state.flightPassengers[flightId] = list;
+    } catch (e) {
+      if (state.selectedFlightId === flightId) {
+        state.flightPaxError = e.message || 'Не удалось загрузить список пассажиров';
+      }
+    } finally {
+      if (state.selectedFlightId === flightId) {
+        state.flightPaxLoading = false;
+        const activeId = document.activeElement?.id;
+        if (activeId !== 'f-pax-search' && activeId !== 'f-search' && activeId !== 'f-comment' && activeId !== 'f-time') {
+          render();
+        } else {
+          const panel = document.getElementById('flight-pax-card');
+          if (panel) {
+            panel.innerHTML = renderFlightPassengersInner(getFlightId(flightId));
+            bindFlightPassengersEvents(panel);
+          }
+        }
+      }
+    }
+  }
+
+  function findPassBarcodeForPax(p, flightNumber) {
+    const direct = (p?.barcode || p?.bcbp || '').trim();
+    if (direct) return direct;
+    const pnr = (p?.pnr || '').trim().toUpperCase();
+    const fl = (flightNumber || p?.flight_number || '').trim().toUpperCase();
+    if (!pnr) return '';
+    const match = (state.adminPasses || []).find(x =>
+      (x.pnr || '').trim().toUpperCase() === pnr &&
+      (!fl || (x.flight_number || '').trim().toUpperCase() === fl)
+    );
+    return (match?.barcode || match?.bcbp || '').trim();
+  }
+
+  function openBarcodeForPassenger(p, flightCtx) {
+    if (state.currentStaff?.role !== 'admin') return;
+    const flNum = p?.flight_number || flightCtx?.flight_number || '';
+    const bcbp = findPassBarcodeForPax(p, flNum);
+    state.barcodeData = bcbp;
+    state.barcodeFormat = state.barcodeFormat || 'pdf417';
+    state.barcodeMeta = {
+      fullName: p?.full_name || [p?.surname, p?.given_name].filter(Boolean).join(' ') || '—',
+      pnr: (p?.pnr || '').trim().toUpperCase(),
+      flightNumber: flNum,
+      flightDate: p?.flight_date || flightCtx?.flight_date || '',
+      origin: p?.origin || flightCtx?.origin || '',
+      destination: p?.destination || flightCtx?.destination || '',
+      seat: p?.seat || ''
+    };
+    state.barcodeError = bcbp ? null : 'Для этого пассажира строка BCBP отсутствует — введите её вручную';
+    if (!bcbp) revokeBarcodeUrl();
+    navigate('/admin/barcodes');
+    if (bcbp) {
+      fetchBarcodeImage();
+    }
+  }
+
+  function updateBarcodePreviewDom() {
+    const stage = document.getElementById('bc-preview-card');
+    if (!stage) return;
+    stage.innerHTML = renderBarcodePreviewInner();
+    bindBarcodePreviewActions(stage);
+  }
+
+  async function fetchBarcodeImage() {
+    if (state.currentStaff?.role !== 'admin' || !state.authToken) return;
+    const bcbp = (state.barcodeData || '').trim();
+    const fmt = state.barcodeFormat || 'pdf417';
+    if (!bcbp) {
+      state.barcodeReqSeq++;
+      state.barcodeLoading = false;
+      state.barcodeError = null;
+      revokeBarcodeUrl();
+      updateBarcodePreviewDom();
+      return;
+    }
+    const seq = ++state.barcodeReqSeq;
+    state.barcodeLoading = true;
+    state.barcodeError = null;
+    updateBarcodePreviewDom();
+    try {
+      const url = buildRequestUrl('/api/v1/admin/barcodes/render?format=' + encodeURIComponent(fmt) + '&data=' + encodeURIComponent(bcbp));
+      const res = await fetch(url, {
+        headers: { Authorization: 'Bearer ' + state.authToken }
+      });
+      if (!res.ok) {
+        let msg = `Ошибка генерации (HTTP ${res.status})`;
+        try {
+          const errData = await res.json();
+          msg = errData?.error?.message || errData?.detail || msg;
+        } catch {}
+        throw new Error(msg);
+      }
+      const blob = await res.blob();
+      if (seq !== state.barcodeReqSeq) return;
+      revokeBarcodeUrl();
+      state.barcodeImgUrl = URL.createObjectURL(blob);
+      state.barcodeError = null;
+    } catch (e) {
+      if (seq !== state.barcodeReqSeq) return;
+      revokeBarcodeUrl();
+      state.barcodeError = e.message || 'Не удалось сформировать штрихкод';
+    } finally {
+      if (seq === state.barcodeReqSeq) {
+        state.barcodeLoading = false;
+        updateBarcodePreviewDom();
+      }
+    }
   }
 
   async function loginStaff(login, pass) {
@@ -1893,6 +2183,13 @@
   }
 
   function logoutStaff() {
+    const prevToken = state.authToken;
+    fetch(buildRequestUrl('/api/v1/admin/emulators/logout'), {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: prevToken ? { Authorization: 'Bearer ' + prevToken } : {}
+    }).catch(() => {});
+    revokeBarcodeUrl();
     clearStaffSession();
     state.loginInput = '';
     state.passInput = '';
@@ -1901,6 +2198,15 @@
     state.ops = null;
     state.dcsStats = null;
     state.journal = [];
+    state.notificationChannels = [];
+    state.flightPassengers = {};
+    state.flightPaxLoading = false;
+    state.flightPaxError = null;
+    state.flightPaxSearch = '';
+    state.barcodeData = '';
+    state.barcodeMeta = null;
+    state.barcodeError = null;
+    state.barcodeLoading = false;
     toast('Вы вышли из рабочего кабинета', 'ok');
     navigate('/login');
   }
@@ -2442,11 +2748,12 @@
     if (!tabs.some(t => t.id === state.activeTab)) state.activeTab = tabs[0].id;
 
     let body = '';
-    if (state.activeTab === 'overview')     body = renderAdminOverview();
-    else if (state.activeTab === 'flights') body = renderAirlineCabinet();
-    else if (state.activeTab === 'passes')  body = renderAdminPassesTab();
-    else if (state.activeTab === 'journal') body = renderJournalTab();
-    else if (state.activeTab === 'rules')   body = renderRulesTab();
+    if (state.activeTab === 'overview')      body = renderAdminOverview();
+    else if (state.activeTab === 'flights')  body = renderAirlineCabinet();
+    else if (state.activeTab === 'passes')   body = renderAdminPassesTab();
+    else if (state.activeTab === 'barcodes') body = renderAdminBarcodesTab();
+    else if (state.activeTab === 'journal')  body = renderJournalTab();
+    else if (state.activeTab === 'rules')    body = renderRulesTab();
 
     return `
       <header class="app-topbar">
@@ -2502,7 +2809,10 @@
           <h1>Центр управления SkyCare</h1>
           <p>Операционная сводка по рейсам, пассажирам и оказанию услуг при задержках</p>
         </div>
-        <button type="button" class="btn-out" id="btn-ov-refresh">Обновить данные</button>
+        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap">
+          ${state.currentStaff?.role === 'admin' ? `<button type="button" class="btn-out-emu" id="btn-open-emulators" ${state.emulatorBusy ? 'disabled' : ''}>${ICO.external}Открыть эмуляторы</button>` : ''}
+          <button type="button" class="btn-out" id="btn-ov-refresh">Обновить данные</button>
+        </div>
       </div>
 
       <div class="grid-4">
@@ -2690,16 +3000,18 @@
                 <th>Код брони (PNR)</th>
                 <th>Место / Телефон</th>
                 <th>Регистрация</th>
+                <th></th>
               </tr>
             </thead>
             <tbody>
               ${list.length === 0
-                ? '<tr><td colspan="5" class="muted" style="text-align:center; padding:22px">Принятых регистраций пассажиров пока нет.</td></tr>'
-                : list.map(p => {
+                ? '<tr><td colspan="6" class="muted" style="text-align:center; padding:22px">Принятых регистраций пассажиров пока нет.</td></tr>'
+                : list.map((p, idx) => {
                   const paxName = p.full_name || [p.surname, p.given_name].filter(Boolean).join(' ') || '—';
                   const surname = extractSurname(p);
                   const pnr = (p.pnr || '').trim().toUpperCase();
                   const regTime = fmtDateTime(p.checked_in_at || p.received_at);
+                  const rawKey = `${p.id ?? idx}`;
                   return `
                     <tr>
                       <td>
@@ -2725,6 +3037,9 @@
                         ${p.phone ? `<div class="muted mono" style="font-size:12px">${esc(p.phone)}</div>` : '<div class="muted" style="font-size:12px">Телефон не указан</div>'}
                       </td>
                       <td class="mono muted" style="font-size:12px; white-space:nowrap">${esc(regTime)}</td>
+                      <td style="text-align:right; white-space:nowrap">
+                        <button type="button" class="btn-barcode" data-pass-barcode="${esc(rawKey)}" title="Открыть штрихкод посадочного">${ICO.barcode}<span>Штрихкод</span></button>
+                      </td>
                     </tr>
                   `;
                 }).join('')}
@@ -2732,6 +3047,225 @@
           </table>
         </div>
       </section>
+    `;
+  }
+
+  /* ----- FLIGHT PASSENGERS BLOCK (shared inside renderAirlineCabinet) ----- */
+  function paxCasePill(p) {
+    const raw = (p?.case_status || p?.active_case_status || p?.status || '').toString().toLowerCase();
+    const caseId = p?.case_id || p?.active_case_id || null;
+    if (!raw && !caseId && !p?.has_case) return '';
+    if (raw === 'cancelled' || raw === 'closed') return `<span class="pill pill-muted">Закрыто</span>`;
+    if (raw === 'completed' || raw === 'redeemed') return `<span class="pill pill-sky">Оказана</span>`;
+    if (raw === 'manual_required') return `<span class="pill pill-warn">Нет квоты</span>`;
+    return `<span class="pill pill-ok">Активно${caseId ? ' · ' + esc(caseId) : ''}</span>`;
+  }
+
+  function renderFlightPassengersInner(f) {
+    if (!f) return '';
+    const isAdmin = state.currentStaff?.role === 'admin';
+    const allPax = state.flightPassengers[f.id] || [];
+    const q = (state.flightPaxSearch || '').trim().toUpperCase();
+    const filtered = allPax.filter(p => {
+      if (!q) return true;
+      const hay = [p.full_name, p.surname, p.given_name, p.pnr, p.seat, p.phone].filter(Boolean).join(' ').toUpperCase();
+      return hay.includes(q);
+    });
+
+    return `
+      <div class="card-head">
+        <div>
+          <h2 class="card-title">${ICO.ticket}Пассажиры на рейсе (${allPax.length})</h2>
+          <div class="muted" style="font-size:12.5px">Зарегистрированные пассажиры рейса ${esc(f.flight_number)}</div>
+        </div>
+        <input id="f-pax-search" type="text" class="input" value="${esc(state.flightPaxSearch || '')}" placeholder="Поиск: фамилия, PNR, место…" style="max-width:240px; padding:7px 11px; font-size:13px">
+      </div>
+
+      ${state.flightPaxLoading && allPax.length === 0 ? `
+        <div class="muted" style="font-size:13.5px; padding:12px 0">Загружаем список пассажиров…</div>
+      ` : state.flightPaxError ? `
+        <div class="decision-box deny" style="padding:11px 14px; font-size:13px">${esc(state.flightPaxError)}</div>
+      ` : allPax.length === 0 ? `
+        <div class="muted" style="font-size:13.5px; padding:12px 0">На рейс ${esc(f.flight_number)} пока нет зарегистрированных пассажиров.</div>
+      ` : filtered.length === 0 ? `
+        <div class="muted" style="font-size:13.5px; padding:12px 0">По запросу «${esc(state.flightPaxSearch)}» пассажиры не найдены.</div>
+      ` : `
+        <div class="table-wrap" style="max-height:420px; overflow:auto">
+          <table class="table">
+            <thead>
+              <tr>
+                <th>Пассажир</th>
+                <th>PNR</th>
+                <th>Место / Телефон</th>
+                <th>Обращение</th>
+                ${isAdmin ? '<th></th>' : ''}
+              </tr>
+            </thead>
+            <tbody>
+              ${filtered.map((p, idx) => {
+                const paxName = p.full_name || [p.surname, p.given_name].filter(Boolean).join(' ') || '—';
+                const surname = extractSurname(p);
+                const pnr = (p.pnr || '').trim().toUpperCase();
+                const caseBadge = paxCasePill(p);
+                return `
+                  <tr>
+                    <td>
+                      <div class="copy-inline">
+                        <strong style="font-size:13px">${esc(paxName)}</strong>
+                        ${surname ? `<button type="button" class="btn-copy-chip" data-copy-surname="${esc(surname)}" title="Скопировать фамилию ${esc(surname)}">${ICO.copy}<span>${esc(surname)}</span></button>` : ''}
+                      </div>
+                    </td>
+                    <td>
+                      ${pnr ? `
+                        <div class="copy-inline">
+                          <span class="pill pill-ice mono" style="font-size:12px; letter-spacing:0.04em">${esc(pnr)}</span>
+                          <button type="button" class="btn-copy-chip" data-copy-pnr="${esc(pnr)}" title="Скопировать PNR ${esc(pnr)}">${ICO.copy}</button>
+                        </div>
+                      ` : '<span class="muted">—</span>'}
+                    </td>
+                    <td>
+                      <div class="mono" style="font-size:12.5px">Место <strong>${esc(p.seat || '—')}</strong></div>
+                      ${p.phone ? `<div class="muted mono" style="font-size:11.5px">${esc(p.phone)}</div>` : '<div class="muted" style="font-size:11.5px">—</div>'}
+                    </td>
+                    <td>${caseBadge || '<span class="muted" style="font-size:12px">—</span>'}</td>
+                    ${isAdmin ? `
+                      <td style="text-align:right; white-space:nowrap">
+                        <button type="button" class="btn-barcode" data-flight-pax-barcode="${idx}" title="Сформировать штрихкод">${ICO.barcode}<span>Штрихкод</span></button>
+                      </td>
+                    ` : ''}
+                  </tr>
+                `;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>
+      `}
+    `;
+  }
+
+  /* ----- ADMIN BARCODES TAB (/admin/barcodes — self-hosted PDF417 / QR / Aztec) ----- */
+  function formatLabel(fmt) {
+    if (fmt === 'qr') return 'QR-код';
+    if (fmt === 'aztec') return 'Aztec';
+    return 'PDF417 · IATA BCBP';
+  }
+
+  function renderBarcodePreviewInner() {
+    const fmt = state.barcodeFormat || 'pdf417';
+    const meta = state.barcodeMeta;
+    const bcbp = (state.barcodeData || '').trim();
+    const metaLine = meta
+      ? [
+          meta.fullName,
+          meta.flightNumber ? `рейс ${meta.flightNumber}` : '',
+          (meta.origin && meta.destination) ? `${meta.origin} → ${meta.destination}` : '',
+          meta.pnr ? `PNR ${meta.pnr}` : '',
+          meta.seat ? `место ${meta.seat}` : ''
+        ].filter(Boolean).join(' · ')
+      : '';
+
+    return `
+      <div class="card-head">
+        <div>
+          <h2 class="card-title">${ICO.barcode}Предпросмотр штрихкода</h2>
+          <div class="muted" style="font-size:12.5px">${metaLine ? esc(metaLine) : 'Готов к сканированию камерой смартфона или терминалом'}</div>
+        </div>
+        <span class="pill pill-ice mono">${esc(formatLabel(fmt))}</span>
+      </div>
+
+      <div class="barcode-stage">
+        ${state.barcodeLoading ? `
+          <div class="muted" style="font-size:14px">Формируем изображение ${esc(formatLabel(fmt))}…</div>
+        ` : state.barcodeError ? `
+          <div class="decision-box deny" style="width:100%; text-align:left; font-size:13.5px">${esc(state.barcodeError)}</div>
+        ` : state.barcodeImgUrl ? `
+          <img class="barcode-img fmt-${esc(fmt)}" src="${esc(state.barcodeImgUrl)}" alt="Штрихкод ${esc(fmt.toUpperCase())}">
+          <div class="muted" style="font-size:12px">Наведите камеру телефона на код на белом фоне</div>
+        ` : `
+          <div class="muted" style="font-size:14px; max-width:320px">Выберите пассажира слева или введите строку BCBP, чтобы сформировать штрихкод.</div>
+        `}
+      </div>
+
+      <div style="display:flex; gap:10px; flex-wrap:wrap">
+        <button type="button" class="btn btn-navy" id="btn-bc-download" ${!state.barcodeImgUrl ? 'disabled' : ''}>${ICO.download}Скачать PNG</button>
+        <button type="button" class="btn btn-soft" id="btn-bc-copy-2" ${!bcbp ? 'disabled' : ''}>${ICO.copy}Копировать BCBP</button>
+      </div>
+    `;
+  }
+
+  function renderAdminBarcodesTab() {
+    const q = (state.barcodeSearch || '').trim().toUpperCase();
+    const passes = (state.adminPasses || []).filter(p => {
+      if (!q) return true;
+      const hay = [p.full_name, p.surname, p.given_name, p.pnr, p.flight_number, p.origin, p.destination, p.seat].filter(Boolean).join(' ').toUpperCase();
+      return hay.includes(q);
+    });
+    const fmt = state.barcodeFormat || 'pdf417';
+
+    return `
+      <div class="role-banner navy">
+        <div>
+          <h1>Генератор штрихкодов</h1>
+          <p>Самостоятельное формирование PDF417 (стандарт IATA BCBP), QR-код и Aztec для посадочных талонов</p>
+        </div>
+        <button type="button" class="btn-out" id="btn-passes-refresh">Обновить список</button>
+      </div>
+
+      <div class="grid-2">
+        <div class="stack">
+          <section class="card">
+            <div class="card-head">
+              <h2 class="card-title">${ICO.ticket}Пассажиры (${passes.length})</h2>
+              <input id="bc-pax-search" type="text" class="input" value="${esc(state.barcodeSearch || '')}" placeholder="Поиск по фамилии, PNR, рейсу…" style="max-width:230px; padding:7px 11px; font-size:13px">
+            </div>
+            <div class="stack" style="gap:8px; max-height:290px; overflow:auto">
+              ${passes.length === 0
+                ? '<div class="muted" style="font-size:13px; padding:10px 2px">Подходящих посадочных талонов пока нет.</div>'
+                : passes.slice(0, 60).map((p, idx) => {
+                  const paxName = p.full_name || [p.surname, p.given_name].filter(Boolean).join(' ') || '—';
+                  const pnr = (p.pnr || '').trim().toUpperCase();
+                  const hasBcbp = !!(p.barcode || p.bcbp);
+                  const isSel = state.barcodeMeta && state.barcodeMeta.pnr === pnr && state.barcodeMeta.flightNumber === (p.flight_number || '');
+                  return `
+                    <button type="button" class="row-card clickable ${isSel ? 'selected' : ''}" data-bc-select-idx="${idx}" style="padding:10px 12px">
+                      <div>
+                        <div style="font-size:13.5px; font-weight:600">${esc(paxName)}</div>
+                        <div class="muted mono" style="font-size:12px">${esc(p.flight_number || '—')} · ${esc(p.origin || '')} → ${esc(p.destination || '')} · место ${esc(p.seat || '—')}</div>
+                      </div>
+                      <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; justify-content:flex-end">
+                        ${pnr ? `<span class="pill pill-ice mono" style="font-size:11.5px">${esc(pnr)}</span>` : ''}
+                        ${hasBcbp ? '' : '<span class="pill pill-muted" style="font-size:11px">нет BCBP</span>'}
+                      </div>
+                    </button>
+                  `;
+                }).join('')}
+            </div>
+          </section>
+
+          <section class="card">
+            <div class="card-head">
+              <h2 class="card-title">Строка BCBP и формат</h2>
+              <div class="filter-tabs">
+                <button type="button" class="filter-tab ${fmt === 'pdf417' ? 'active' : ''}" data-bc-fmt="pdf417">PDF417</button>
+                <button type="button" class="filter-tab ${fmt === 'qr' ? 'active' : ''}" data-bc-fmt="qr">QR-код</button>
+                <button type="button" class="filter-tab ${fmt === 'aztec' ? 'active' : ''}" data-bc-fmt="aztec">Aztec</button>
+              </div>
+            </div>
+            <div class="field">
+              <label for="bc-data-input">Данные штрихкода (IATA BCBP)</label>
+              <textarea id="bc-data-input" class="textarea" rows="4" placeholder="M1IVANOV/IVAN          EC5LC6S SVOLED1234 ...">${esc(state.barcodeData || '')}</textarea>
+            </div>
+            <div style="display:flex; gap:10px; flex-wrap:wrap">
+              <button type="button" class="btn btn-orange" id="btn-bc-render">Сформировать</button>
+              <button type="button" class="btn btn-soft" id="btn-bc-copy">${ICO.copy}Копировать BCBP</button>
+            </div>
+          </section>
+        </div>
+
+        <section class="card" id="bc-preview-card">
+          ${renderBarcodePreviewInner()}
+        </section>
+      </div>
     `;
   }
 
@@ -2857,19 +3391,8 @@
             `}
           </section>
 
-          <section class="card soft">
-            <h2 class="card-title">Обращения пассажиров по рейсу (${f.cases_count || fCases.length})</h2>
-            ${fCases.length === 0 ? `<div class="muted" style="font-size:13.5px">${f.cases_count > 0 ? `Зарегистрировано обращений: ${f.cases_count}` : `По рейсу ${esc(f.flight_number)} обращений пока нет`}</div>` : fCases.map(c => `
-              <div class="row-card" style="background:var(--white)">
-                <div>
-                  <strong style="font-size:14px">${esc(c.passenger.surname)} ${esc(c.passenger.given_name)}</strong>
-                  <div class="muted" style="font-size:12px">Место ${esc(c.passenger.seat)} · ${esc(c.id)}</div>
-                </div>
-                <div style="display:flex; gap:5px; flex-wrap:wrap">
-                  ${c.services.map(s => `<span class="pill ${s.status === 'cancelled' ? 'pill-deny' : s.status === 'redeemed' ? 'pill-sky' : 'pill-ok'}">${esc(s.service_type)}</span>`).join('')}
-                </div>
-              </div>
-            `).join('')}
+          <section class="card" id="flight-pax-card">
+            ${renderFlightPassengersInner(f)}
           </section>
           ` : `
           <section class="card soft">
@@ -2963,8 +3486,31 @@
     `;
   }
 
+  /* ----- NOTIFICATION CHANNELS HELPERS (Admin only) ----- */
+  function normalizeChannel(ch) {
+    const rawKey = String(ch?.code || ch?.id || ch?.channel || ch?.type || '').toLowerCase();
+    const defaults = {
+      sms:      { title: 'SMS-шлюз',     desc: 'Отправка SMS-сообщений пассажирам о задержке и ваучерах' },
+      telegram: { title: 'Telegram-бот', desc: 'Уведомления и проверка статуса рейса в Telegram' },
+      max:      { title: 'MAX-бот',      desc: 'Уведомления и проверка статуса рейса в мессенджере MAX' },
+      webhook:  { title: 'Webhook',      desc: 'HTTP-уведомления во внешние корпоративные системы' }
+    };
+    const def = defaults[rawKey] || { title: ch?.name || ch?.title || rawKey.toUpperCase() || 'Канал', desc: '' };
+    const statusRaw = String(ch?.status || '').toLowerCase();
+    const isActive = ch?.active === true || ch?.enabled === true || ch?.configured === true
+      || statusRaw === 'active' || statusRaw === 'enabled' || statusRaw === 'ready' || statusRaw === 'configured' || statusRaw === 'ok';
+    return {
+      key: rawKey,
+      title: ch?.label || ch?.title || ch?.name || def.title,
+      desc: ch?.description || ch?.note || ch?.details || ch?.message || def.desc,
+      active: isActive
+    };
+  }
+
   /* ----- RULES TAB (/admin/rules) ----- */
   function renderRulesTab() {
+    const channels = (state.notificationChannels || []).map(normalizeChannel);
+
     return `
       <div class="role-banner ice">
         <div>
@@ -3006,6 +3552,31 @@
           </div>
         </section>
       </div>
+
+      <section class="card">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">${ICO.bell}Каналы уведомлений</h2>
+            <div class="muted" style="font-size:12.5px">Зарегистрированные каналы информирования пассажиров о задержке и услугах</div>
+          </div>
+          <button type="button" class="btn btn-soft btn-sm" id="btn-ov-refresh">Обновить статус</button>
+        </div>
+        ${channels.length === 0
+          ? '<div class="muted" style="font-size:13.5px; padding:6px 0">Данные о каналах уведомлений загружаются или временно недоступны.</div>'
+          : `
+            <div class="grid-2-eq">
+              ${channels.map(ch => `
+                <div class="channel-item">
+                  <div>
+                    <strong>${esc(ch.title)}</strong>
+                    ${ch.desc ? `<p>${esc(ch.desc)}</p>` : ''}
+                  </div>
+                  <span class="pill ${ch.active ? 'pill-ok' : 'pill-warn'}">${ch.active ? 'Активен' : 'В ожидании настройки'}</span>
+                </div>
+              `).join('')}
+            </div>
+          `}
+      </section>
     `;
   }
 
@@ -3108,8 +3679,70 @@
     });
   }
 
+  function bindFlightPassengersEvents(scope) {
+    if (!scope) return;
+    scope.querySelector('#f-pax-search')?.addEventListener('input', e => {
+      state.flightPaxSearch = e.target.value;
+      const pos = e.target.selectionStart;
+      const card = document.getElementById('flight-pax-card');
+      if (card) {
+        card.innerHTML = renderFlightPassengersInner(getFlightId(state.selectedFlightId));
+        bindFlightPassengersEvents(card);
+        const inp = document.getElementById('f-pax-search');
+        if (inp) { inp.focus(); inp.setSelectionRange(pos, pos); }
+      }
+    });
+    scope.querySelectorAll('[data-copy-pnr]').forEach(b => b.addEventListener('click', async () => {
+      const pnr = b.dataset.copyPnr || '';
+      const ok = await copyToClipboard(pnr);
+      if (ok) toast(`Код брони скопирован: ${pnr}`, 'ok');
+      else toast('Не удалось скопировать код брони', 'err');
+    }));
+    scope.querySelectorAll('[data-copy-surname]').forEach(b => b.addEventListener('click', async () => {
+      const surname = b.dataset.copySurname || '';
+      const ok = await copyToClipboard(surname);
+      if (ok) toast(`Фамилия скопирована: ${surname}`, 'ok');
+      else toast('Не удалось скопировать фамилию', 'err');
+    }));
+    scope.querySelectorAll('[data-flight-pax-barcode]').forEach(b => b.addEventListener('click', () => {
+      const fl = getFlightId(state.selectedFlightId);
+      if (!fl) return;
+      const allPax = state.flightPassengers[fl.id] || [];
+      const q = (state.flightPaxSearch || '').trim().toUpperCase();
+      const filtered = allPax.filter(p => {
+        if (!q) return true;
+        return [p.full_name, p.surname, p.given_name, p.pnr, p.seat, p.phone].filter(Boolean).join(' ').toUpperCase().includes(q);
+      });
+      const pax = filtered[Number(b.dataset.flightPaxBarcode)];
+      if (pax) openBarcodeForPassenger(pax, fl);
+    }));
+  }
+
+  function bindBarcodePreviewActions(scope) {
+    if (!scope) return;
+    scope.querySelector('#btn-bc-download')?.addEventListener('click', () => {
+      if (!state.barcodeImgUrl) return;
+      const fmt = state.barcodeFormat || 'pdf417';
+      const pnrPart = state.barcodeMeta?.pnr ? `-${state.barcodeMeta.pnr}` : '';
+      const a = document.createElement('a');
+      a.href = state.barcodeImgUrl;
+      a.download = `skycare-${fmt}${pnrPart}.png`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    });
+    scope.querySelector('#btn-bc-copy-2')?.addEventListener('click', async () => {
+      const bcbp = (state.barcodeData || '').trim();
+      if (!bcbp) return;
+      const ok = await copyToClipboard(bcbp);
+      if (ok) toast('Строка BCBP скопирована', 'ok');
+      else toast('Не удалось скопировать BCBP', 'err');
+    });
+  }
+
   function bindStaffApp(app) {
     app.querySelector('#btn-staff-logout')?.addEventListener('click', logoutStaff);
+    app.querySelector('#btn-open-emulators')?.addEventListener('click', openEmulators);
     app.querySelector('#btn-ov-refresh')?.addEventListener('click', async () => { await syncStaffData(); toast('Данные обновлены', 'ok'); });
     app.querySelector('#btn-passes-refresh')?.addEventListener('click', async () => { await syncStaffData(); toast('Список регистраций обновлён', 'ok'); });
 
@@ -3135,6 +3768,78 @@
       else toast('Не удалось скопировать фамилию', 'err');
     }));
 
+    app.querySelectorAll('[data-pass-barcode]').forEach(b => b.addEventListener('click', () => {
+      const key = b.dataset.passBarcode;
+      const list = state.adminPasses || [];
+      const found = list.find((p, idx) => `${p.id ?? idx}` === key);
+      if (found) openBarcodeForPassenger(found, null);
+    }));
+
+    // Flight passengers panel (delegated so copy chips work cleanly without double-binding)
+    const paxCard = app.querySelector('#flight-pax-card');
+    if (paxCard) {
+      paxCard.querySelector('#f-pax-search')?.addEventListener('input', e => {
+        state.flightPaxSearch = e.target.value;
+        const pos = e.target.selectionStart;
+        paxCard.innerHTML = renderFlightPassengersInner(getFlightId(state.selectedFlightId));
+        bindFlightPassengersEvents(paxCard);
+        const inp = document.getElementById('f-pax-search');
+        if (inp) { inp.focus(); inp.setSelectionRange(pos, pos); }
+      });
+      paxCard.querySelectorAll('[data-flight-pax-barcode]').forEach(b => b.addEventListener('click', () => {
+        const fl = getFlightId(state.selectedFlightId);
+        if (!fl) return;
+        const allPax = state.flightPassengers[fl.id] || [];
+        const q = (state.flightPaxSearch || '').trim().toUpperCase();
+        const filtered = allPax.filter(p => {
+          if (!q) return true;
+          return [p.full_name, p.surname, p.given_name, p.pnr, p.seat, p.phone].filter(Boolean).join(' ').toUpperCase().includes(q);
+        });
+        const pax = filtered[Number(b.dataset.flightPaxBarcode)];
+        if (pax) openBarcodeForPassenger(pax, fl);
+      }));
+    }
+
+    // Admin barcode generator (/admin/barcodes)
+    app.querySelector('#bc-pax-search')?.addEventListener('input', e => {
+      state.barcodeSearch = e.target.value;
+      const pos = e.target.selectionStart;
+      render();
+      const inp = document.getElementById('bc-pax-search');
+      if (inp) { inp.focus(); inp.setSelectionRange(pos, pos); }
+    });
+    app.querySelectorAll('[data-bc-select-idx]').forEach(b => b.addEventListener('click', () => {
+      const q = (state.barcodeSearch || '').trim().toUpperCase();
+      const filtered = (state.adminPasses || []).filter(p => {
+        if (!q) return true;
+        return [p.full_name, p.surname, p.given_name, p.pnr, p.flight_number, p.origin, p.destination, p.seat].filter(Boolean).join(' ').toUpperCase().includes(q);
+      });
+      const p = filtered[Number(b.dataset.bcSelectIdx)];
+      if (p) openBarcodeForPassenger(p, null);
+    }));
+    app.querySelectorAll('[data-bc-fmt]').forEach(b => b.addEventListener('click', () => {
+      const nextFmt = b.dataset.bcFmt;
+      if (nextFmt && nextFmt !== state.barcodeFormat) {
+        state.barcodeFormat = nextFmt;
+        render();
+        if ((state.barcodeData || '').trim()) fetchBarcodeImage();
+      }
+    }));
+    app.querySelector('#bc-data-input')?.addEventListener('input', e => {
+      state.barcodeData = e.target.value;
+      const copyBtn = app.querySelector('#btn-bc-copy-2');
+      if (copyBtn) copyBtn.disabled = !state.barcodeData.trim();
+    });
+    app.querySelector('#btn-bc-render')?.addEventListener('click', () => fetchBarcodeImage());
+    app.querySelector('#btn-bc-copy')?.addEventListener('click', async () => {
+      const bcbp = (state.barcodeData || '').trim();
+      if (!bcbp) { toast('Сначала введите строку BCBP', 'err'); return; }
+      const ok = await copyToClipboard(bcbp);
+      if (ok) toast('Строка BCBP скопирована', 'ok');
+      else toast('Не удалось скопировать BCBP', 'err');
+    });
+    bindBarcodePreviewActions(app.querySelector('#bc-preview-card'));
+
     app.querySelectorAll('[data-fstatus]').forEach(b => b.addEventListener('click', () => {
       state.flightStatusFilter = b.dataset.fstatus;
       render();
@@ -3150,12 +3855,15 @@
 
     app.querySelectorAll('[data-flight]').forEach(b => b.addEventListener('click', () => {
       state.selectedFlightId = b.dataset.flight;
+      state.flightPaxSearch = '';
+      state.flightPaxError = null;
       const fl = getFlightId(state.selectedFlightId);
       if (fl) {
         state.delayTimeDraft = fl.actual_time || fl.scheduled_time;
         state.delayNextDayDraft = !!fl.next_day;
       }
       render();
+      loadFlightPassengers(state.selectedFlightId);
     }));
 
     const refreshImpact = () => {

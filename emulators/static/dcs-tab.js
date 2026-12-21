@@ -1,5 +1,10 @@
 (() => {
+  const EMU_BASE = window.location.pathname.startsWith('/emulators-gate') ? '/emulators-gate' : '';
   const $ = (id) => document.getElementById(id);
+
+  if ($('link-download-flights')) {
+    $('link-download-flights').href = `${EMU_BASE}/api/dcs/dataset/flights.json`;
+  }
 
   const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
@@ -63,7 +68,7 @@
       if (c.target_url) params.target_url = c.target_url;
       if (c.api_key) params.api_key = c.api_key;
       const qs = new URLSearchParams(params);
-      const snap = await req('/api/dcs/backend-snapshot?' + qs.toString());
+      const snap = await req(`${EMU_BASE}/api/dcs/backend-snapshot?` + qs.toString());
       if (snap.connected && snap.stats) {
         const flCount = Number(snap.stats.flights_count ?? 0);
         if ($('pg-flights')) $('pg-flights').textContent = String(flCount);
@@ -120,10 +125,12 @@
 
   async function refreshDcs() {
     try {
-      const s = await req('/api/dcs/status');
+      const s = await req(`${EMU_BASE}/api/dcs/status`);
       if (!defaultsSynced) {
         defaultsSynced = true;
-        if (s.target_url && $('dcs-target')) $('dcs-target').value = s.target_url;
+        if (s.target_url && $('dcs-target')) {
+          $('dcs-target').placeholder = `Из .env (${s.target_url})`;
+        }
       }
 
       const badge = $('dcs-stream-badge');
@@ -263,7 +270,7 @@
     const paxPer = Math.max(10, Math.min(300, parseInt($('dcs-pax-flight')?.value || '200', 10) || 200));
     showBanner('warn', `Генерация уникальных пассажиров (окно ${winH} ч, до ${paxPer} пасс./рейс)…`);
     try {
-      const res = await req('/api/dcs/dataset/generate', {
+      const res = await req(`${EMU_BASE}/api/dcs/dataset/generate`, {
         checkins_window_hours: winH,
         pax_per_flight: paxPer,
       });
@@ -283,7 +290,7 @@
     const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(10000, rawLimit)) : 1000;
     showBanner('warn', `Отправка расписания рейсов (${limit} шт.) в SkyCare по X-Api-Key…`);
     try {
-      const res = await req('/api/dcs/push/flights', {
+      const res = await req(`${EMU_BASE}/api/dcs/push/flights`, {
         target_url: c.target_url,
         api_key: c.api_key,
         limit,
@@ -300,7 +307,7 @@
 
   $('btn-dcs-start')?.addEventListener('click', async () => {
     try {
-      showOut(await req('/api/dcs/stream/start', cfg()));
+      showOut(await req(`${EMU_BASE}/api/dcs/stream/start`, cfg()));
       showBanner('ok', 'Фоновый поток регистраций запущен');
       await refreshDcs();
     } catch (e) {
@@ -311,7 +318,7 @@
 
   $('btn-dcs-stop')?.addEventListener('click', async () => {
     try {
-      showOut(await req('/api/dcs/stream/stop', {}));
+      showOut(await req(`${EMU_BASE}/api/dcs/stream/stop`, {}));
       showBanner('warn', 'Поток остановлен');
       await refreshDcs();
     } catch (e) {
@@ -322,7 +329,7 @@
   $('btn-dcs-send-one')?.addEventListener('click', async () => {
     try {
       const c = cfg();
-      const r = await req('/api/dcs/send-one', {
+      const r = await req(`${EMU_BASE}/api/dcs/send-one`, {
         target_url: c.target_url,
         api_key: c.api_key,
         order_mode: c.order_mode,
@@ -339,7 +346,7 @@
   $('btn-dcs-dup')?.addEventListener('click', async () => {
     try {
       const c = cfg();
-      const r = await req('/api/dcs/send-duplicate', { target_url: c.target_url, api_key: c.api_key });
+      const r = await req(`${EMU_BASE}/api/dcs/send-duplicate`, { target_url: c.target_url, api_key: c.api_key });
       showOut(r.result);
       await refreshDcs();
     } catch (e) {
@@ -354,7 +361,7 @@
       if (!raw) throw new Error('Выберите шаблон или вставьте JSON');
       const parsed = JSON.parse(raw);
       const c = cfg();
-      const r = await req('/api/dcs/send-one', { target_url: c.target_url, api_key: c.api_key, custom_payload: parsed });
+      const r = await req(`${EMU_BASE}/api/dcs/send-one`, { target_url: c.target_url, api_key: c.api_key, custom_payload: parsed });
       showOut(r.result);
       await refreshDcs();
     } catch (e) {
@@ -368,7 +375,7 @@
     const cnt = Math.max(10, Math.min(10000, parseInt($('dcs-load-count')?.value || '500', 10) || 500));
     showBanner('warn', `Выполняется нагрузочный прогон (${cnt} уникальных регистраций)…`);
     try {
-      const res = await req('/api/dcs/load-test', {
+      const res = await req(`${EMU_BASE}/api/dcs/load-test`, {
         target_url: c.target_url,
         api_key: c.api_key,
         count: cnt,

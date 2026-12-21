@@ -38,6 +38,8 @@ tags:
     description: Просмотр 12-часового табло, ввод задержек (строго `airline_staff`), журнал и отчёты
   - name: Интеграция с DCS
     description: Загрузка расписания рейсов (`X-Api-Key` / `dcs_provider`), приём потока регистраций пассажиров (посадочных талонов) и статистика БД
+  - name: Администрирование
+    description: Доступ к эмуляторам через HttpOnly cookie-сессию, статус каналов уведомлений и прокси генерации штрихкодов (строго `admin`)
 
 paths:
   # ==========================================================================
@@ -586,6 +588,50 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
 
+  /api/v1/flights/{flightId}/passengers:
+    get:
+      tags: [Авиакомпания]
+      operationId: getFlightPassengers
+      summary: Список зарегистрированных пассажиров рейса
+      description: |-
+        Роли: `airline_staff`, `admin`. Возвращает посадочные талоны рейса из `data.passes` (в связке с активными обращениями SkyCare `case_id` / `case_status`), отсортированные по месту (`seat ASC`).
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: flightId
+          in: path
+          required: true
+          schema:
+            type: string
+            example: FL-12
+      responses:
+        '200':
+          description: Список пассажиров рейса
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/FlightPassengerResponse'
+        '401':
+          description: Нет или недействителен токен (`UNAUTHORIZED`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Недостаточно прав (`FORBIDDEN`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Рейс не найден (`FLIGHT_NOT_FOUND`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
   /api/v1/flights/{flightId}/delay:
     patch:
       tags: [Авиакомпания]
@@ -815,6 +861,169 @@ paths:
               schema:
                 $ref: '#/components/schemas/IngestStatsResponse'
 
+  # ==========================================================================
+  # Администрирование
+  # ==========================================================================
+  /api/v1/admin/emulators/session:
+    post:
+      tags: [Администрирование]
+      operationId: createEmulatorSession
+      summary: Создать cookie-сессию для доступа к эмуляторам
+      description: |-
+        **СТРОГО роль `admin` (Bearer)**. Создаёт непрозрачную сессию в памяти на 4 часа и устанавливает `Set-Cookie: skycare_emu_session=<id>; Path=/; HttpOnly; SameSite=Lax; Max-Age=14400`.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Сессия создана
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+                example: skycare_emu_session=opaque; Path=/; HttpOnly; SameSite=Lax; Max-Age=14400
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmulatorSessionResponse'
+        '401':
+          description: Не авторизован (`UNAUTHORIZED`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Недостаточно прав (`FORBIDDEN`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/admin/emulators/verify:
+    get:
+      tags: [Администрирование]
+      operationId: verifyEmulatorAccess
+      summary: Проверить доступ администратора к эмуляторам (Nginx `auth_request`)
+      description: Проверяет валидную cookie `skycare_emu_session` или Bearer-токен роли `admin`.
+      security:
+        - emuSessionCookie: []
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Доступ разрешён
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleStatusResponse'
+        '401':
+          description: Доступ запрещён (`UNAUTHORIZED`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/admin/emulators/logout:
+    post:
+      tags: [Администрирование]
+      operationId: logoutEmulatorSession
+      summary: Завершить cookie-сессию эмуляторов
+      description: Инвалидирует сессию `skycare_emu_session` и отправляет просроченную cookie (`Max-Age=0`).
+      responses:
+        '200':
+          description: Сессия завершена
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleStatusResponse'
+
+  /api/v1/admin/notifications/channels:
+    get:
+      tags: [Администрирование]
+      operationId: listNotificationChannels
+      summary: Статус каналов уведомлений
+      description: '**СТРОГО роль `admin` (Bearer)**. Возвращает зарегистрированные pluggable-каналы (`sms`, `telegram`, `max`, `webhook`).'
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Список каналов уведомлений
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/NotificationChannelInfo'
+        '401':
+          description: Не авторизован (`UNAUTHORIZED`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Недостаточно прав (`FORBIDDEN`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/admin/barcodes/render:
+    get:
+      tags: [Администрирование]
+      operationId: renderAdminBarcode
+      summary: Сгенерировать PNG-штрихкод (PDF417, QR, Aztec)
+      description: |-
+        Требует Bearer-токен роли `admin` либо валидную cookie `skycare_emu_session`. Проксирует запрос в эмулятор `GET /api/barcodes/render`.
+      security:
+        - bearerAuth: []
+        - emuSessionCookie: []
+      parameters:
+        - name: format
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [pdf417, qr, aztec]
+            default: pdf417
+        - name: data
+          in: query
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 1024
+            example: M1IVANOV/IVAN         EABC123 LEDSVOSU 1234 293Y012A0001 100
+      responses:
+        '200':
+          description: 'PNG-изображение штрихкода (`Cache-Control: no-store`)'
+          content:
+            image/png:
+              schema:
+                type: string
+                format: binary
+        '400':
+          description: Некорректный формат или строка `data` (`BAD_REQUEST`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: Не авторизован (`UNAUTHORIZED`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Недостаточно прав (`FORBIDDEN`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: Эмулятор штрихкодов недоступен (`SERVICE_UNAVAILABLE`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
 components:
   securitySchemes:
     bearerAuth:
@@ -826,6 +1035,11 @@ components:
       in: header
       name: X-Api-Key
       description: Ключ внешнего поставщика DCS (`SKYCARE_DCS_API_KEY`)
+    emuSessionCookie:
+      type: apiKey
+      in: cookie
+      name: skycare_emu_session
+      description: HttpOnly cookie-сессия администратора для `/emulators-gate/` (выдаётся `POST /api/v1/admin/emulators/session`)
 
   schemas:
     # --- Перечисления ---
@@ -1396,3 +1610,37 @@ components:
         check_ins_count: { type: integer, format: int64, example: 1200 }
         duplicates_rejected: { type: integer, format: int64, example: 3 }
         last_received_at: { type: string, format: date-time, nullable: true }
+
+    FlightPassengerResponse:
+      type: object
+      properties:
+        full_name: { type: string, example: IVANOV IVAN }
+        surname: { type: string, example: IVANOV }
+        given_name: { type: string, example: IVAN }
+        pnr: { type: string, example: ABC1234 }
+        seat: { type: string, example: 12A }
+        phone: { type: string, nullable: true, example: '+79161000001' }
+        barcode: { type: string, nullable: true }
+        checked_in_at: { type: string, format: date-time, nullable: true }
+        case_id: { type: string, nullable: true, example: CASE-0001 }
+        case_status: { type: string, nullable: true, example: active }
+
+    EmulatorSessionResponse:
+      type: object
+      properties:
+        url: { type: string, example: /emulators-gate/ }
+        expires_in_seconds: { type: integer, format: int64, example: 14400 }
+
+    SimpleStatusResponse:
+      type: object
+      properties:
+        status: { type: string, example: ok }
+
+    NotificationChannelInfo:
+      type: object
+      properties:
+        name: { type: string, example: telegram }
+        label: { type: string, example: Telegram-бот }
+        description: { type: string, example: Доставка уведомлений через Telegram Bot API или webhook сервиса skycare-bot }
+        enabled: { type: boolean, example: true }
+        selected: { type: boolean, example: true }

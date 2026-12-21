@@ -19,6 +19,8 @@ import ru.skycare.auth.domain.User;
 import ru.skycare.common.error.AppException;
 import ru.skycare.common.error.ErrorCode;
 import ru.skycare.common.web.RequestParams;
+import ru.skycare.flight.application.FlightPassenger;
+import ru.skycare.flight.application.FlightPassengerLookup;
 import ru.skycare.flight.application.FlightService;
 import ru.skycare.flight.domain.FlightFilter;
 import ru.skycare.flight.domain.FlightStatus;
@@ -32,15 +34,18 @@ public class FlightController {
     private final AccessControl access;
     private final FlightService flights;
     private final FlightMapper mapper;
+    private final FlightPassengerLookup passengerLookup;
     private final String dcsApiKey;
 
     public FlightController(AccessControl access,
                             FlightService flights,
                             FlightMapper mapper,
+                            FlightPassengerLookup passengerLookup,
                             @Value("${skycare.dcs.api-key}") String dcsApiKey) {
         this.access = access;
         this.flights = flights;
         this.mapper = mapper;
+        this.passengerLookup = passengerLookup;
         this.dcsApiKey = dcsApiKey;
     }
 
@@ -62,6 +67,14 @@ public class FlightController {
                               @PathVariable("flightId") String flightId) {
         access.require(header, Role.AIRLINE_STAFF);
         return mapper.toResponse(flights.get(flightId));
+    }
+
+    @GetMapping("/api/v1/flights/{flightId}/passengers")
+    @Operation(summary = "Список пассажиров рейса", description = "Роли: airline_staff, admin. Возвращает зарегистрированных пассажиров (посадочные талоны из data.passes) со статусом обращения, отсортированных по месту (seat ASC). Ошибка: 404 FLIGHT_NOT_FOUND.")
+    public List<FlightPassenger> passengers(@RequestHeader(value = AUTH, required = false) String header,
+                                            @PathVariable("flightId") String flightId) {
+        access.require(header, Role.AIRLINE_STAFF);
+        return passengerLookup.findForFlight(flights.get(flightId));
     }
 
     @PostMapping("/api/v1/flights")

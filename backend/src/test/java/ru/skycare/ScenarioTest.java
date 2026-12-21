@@ -305,9 +305,9 @@ class ScenarioTest {
     @Test
     void staffAndRolesAreChecked() {
         String caseId = app.scans.scan(CONTRACT_SAMPLE).caze().id();
-        String airline = "Bearer " + app.auth.login("airline", "demo").accessToken();
+        String airline = "Bearer " + app.auth.login("airline", "skycare_airline").accessToken();
         String terminal = "Bearer " + app.auth.login("terminal", "demo").accessToken();
-        String admin = "Bearer " + app.auth.login("admin", "demo").accessToken();
+        String admin = "Bearer " + app.auth.login("admin", "skycare_admin").accessToken();
 
         assertEquals("airline", app.caseAccess.requireAccess(airline, caseId));
         assertEquals("admin", app.caseAccess.requireAccess(admin, caseId));

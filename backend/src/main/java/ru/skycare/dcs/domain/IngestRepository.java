@@ -23,6 +23,10 @@ public interface IngestRepository {
 
     List<DcsPassenger> manifestForFlight(String flightNumber, LocalDate flightDate);
 
+    default List<StoredCheckIn> checkInsForFlight(String flightNumber, LocalDate flightDate) {
+        return List.of();
+    }
+
     List<StoredCheckIn> latestCheckIns(int limit);
 
     IngestStats stats(long duplicatesRejected);

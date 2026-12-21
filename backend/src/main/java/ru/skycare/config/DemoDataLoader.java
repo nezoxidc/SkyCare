@@ -3,6 +3,7 @@ package ru.skycare.config;
 import java.time.LocalDate;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -30,21 +31,27 @@ public class DemoDataLoader implements CommandLineRunner {
     private final UserRepository users;
     private final DcsClient dcs;
     private final ObjectProvider<JdbcTemplate> jdbcProvider;
+    private final String adminPassword;
+    private final String airlinePassword;
 
     public DemoDataLoader(FlightRepository flights, HotelRepository hotels, QuotaRepository quotas,
                           UserRepository users, DcsClient dcs) {
-        this(flights, hotels, quotas, users, dcs, null);
+        this(flights, hotels, quotas, users, dcs, null, "skycare_admin", "skycare_airline");
     }
 
     @Autowired
     public DemoDataLoader(FlightRepository flights, HotelRepository hotels, QuotaRepository quotas,
-                          UserRepository users, DcsClient dcs, ObjectProvider<JdbcTemplate> jdbcProvider) {
+                          UserRepository users, DcsClient dcs, ObjectProvider<JdbcTemplate> jdbcProvider,
+                          @Value("${skycare.auth.admin-password:skycare_admin}") String adminPassword,
+                          @Value("${skycare.auth.airline-password:skycare_airline}") String airlinePassword) {
         this.flights = flights;
         this.hotels = hotels;
         this.quotas = quotas;
         this.users = users;
         this.dcs = dcs;
         this.jdbcProvider = jdbcProvider;
+        this.adminPassword = (adminPassword == null || adminPassword.isBlank()) ? "skycare_admin" : adminPassword;
+        this.airlinePassword = (airlinePassword == null || airlinePassword.isBlank()) ? "skycare_airline" : airlinePassword;
     }
 
     @Override
@@ -83,11 +90,11 @@ public class DemoDataLoader implements CommandLineRunner {
             }
         }
 
-        // Роли персонала в приложении (по схемам C4/C2): только сотрудник авиакомпании и администратор (+ служебные terminal / s7dcs).
-        // Пароль у всех демо-пользователей: demo
+        // Роли персонала в приложении (по схемам C4/C2): сотрудник авиакомпании и администратор (+ служебные terminal / s7dcs).
+        // Пароли персонала берутся из skycare.auth.admin-password / skycare.auth.airline-password.
         users.save(new User("U-1", "terminal", "demo", Role.PASSENGER_TERMINAL, "Терминал самообслуживания T1", null));
-        users.save(new User("U-2", "airline", "demo", Role.AIRLINE_STAFF, "Сотрудник авиакомпании", null));
-        users.save(new User("U-6", "admin", "demo", Role.ADMIN, "Администратор SkyCare", null));
+        users.save(new User("U-2", "airline", airlinePassword, Role.AIRLINE_STAFF, "Сотрудник авиакомпании", null));
+        users.save(new User("U-6", "admin", adminPassword, Role.ADMIN, "Администратор SkyCare", null));
         users.save(new User("U-7", "s7dcs", "demo", Role.DCS_PROVIDER, "Поставщик данных S7 DCS", "S7-DCS"));
     }
 }

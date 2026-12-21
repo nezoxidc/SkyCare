@@ -20,7 +20,8 @@ public enum ErrorCode {
     CASE_EXPIRED(410),
     BCBP_INVALID(422),
     INVALID_DELAY(422),
-    INTERNAL_ERROR(500);
+    INTERNAL_ERROR(500),
+    SERVICE_UNAVAILABLE(503);
 
     private final int httpStatus;
 

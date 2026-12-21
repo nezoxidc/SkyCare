@@ -127,6 +127,15 @@ public class InMemoryIngestRepository implements IngestRepository {
     }
 
     @Override
+    public List<StoredCheckIn> checkInsForFlight(String flightNumber, LocalDate flightDate) {
+        String nf = norm(flightNumber);
+        return checkInsById.values().stream()
+                .filter(c -> c.flightNumber().equals(nf) && c.flightDate().equals(flightDate))
+                .sorted(Comparator.comparing(StoredCheckIn::seat).thenComparingLong(StoredCheckIn::id))
+                .toList();
+    }
+
+    @Override
     public List<StoredCheckIn> latestCheckIns(int limit) {
         return checkInsById.values().stream()
                 .sorted(Comparator.comparingLong(StoredCheckIn::id).reversed())

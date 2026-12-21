@@ -165,6 +165,35 @@ public class JdbcIngestRepository implements IngestRepository {
     }
 
     @Override
+    public List<StoredCheckIn> checkInsForFlight(String flightNumber, LocalDate flightDate) {
+        String sql = """
+                SELECT p.id,
+                       p.flight_id,
+                       f.flight_number,
+                       (f.scheduled_departure AT TIME ZONE 'UTC')::date AS flight_date,
+                       TRIM(dep.iata_code) AS origin,
+                       TRIM(arr.iata_code) AS destination,
+                       SPLIT_PART(p.full_name, ' ', 1) AS surname,
+                       LTRIM(SUBSTRING(p.full_name FROM LENGTH(SPLIT_PART(p.full_name, ' ', 1)) + 1)) AS given_name,
+                       p.phone,
+                       p.pnr,
+                       COALESCE(p.seat_number, '') AS seat,
+                       COALESCE(p.barcode, '') AS barcode,
+                       (p.scanned_at AT TIME ZONE 'UTC') AS scanned_utc,
+                       (f.scheduled_departure AT TIME ZONE 'UTC') AS sched_utc
+                FROM data.passes p
+                JOIN data.flights f ON f.id = p.flight_id
+                JOIN dictionaries.airports dep ON dep.id = f.departure_airport_id
+                JOIN dictionaries.airports arr ON arr.id = f.arrival_airport_id
+                WHERE UPPER(f.flight_number) = ?
+                  AND (f.scheduled_departure AT TIME ZONE 'UTC')::date = ?
+                ORDER BY p.seat_number ASC NULLS LAST, p.id ASC
+                LIMIT 500
+                """;
+        return jdbc.query(sql, (rs, n) -> mapStoredCheckIn(rs, null, null), norm(flightNumber), Date.valueOf(flightDate));
+    }
+
+    @Override
     public List<StoredCheckIn> latestCheckIns(int limit) {
         String sql = """
                 SELECT p.id,
