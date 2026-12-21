@@ -88,11 +88,15 @@ class MskCleanupAndTokenTest {
         delayedFuture.applyDelay(day.atTime(19, 0), DelaySource.MANUAL, "Погода");
         flights.save(delayedFuture);
 
-        // 3. Будущий рейс за пределами 12ч окна (2026-12-22 10:00 МСК) -> скрыт в findAll(), но НЕ удаляется cleanup
-        Flight farFuture = new Flight("FL-3", "S7", "S71003", day.plusDays(1), "DME", "AER", day.plusDays(1).atTime(10, 0));
+        // 3. Будущий рейс в пределах 2-дневного (48ч) окна (2026-12-22 18:00 МСК, +27ч) -> виден в findAll() и НЕ удаляется cleanup
+        Flight dayTwoFlight = new Flight("FL-3", "S7", "S71003", day.plusDays(1), "DME", "AER", day.plusDays(1).atTime(18, 0));
+        flights.save(dayTwoFlight);
+
+        // 4. Будущий рейс за пределами 48ч окна (2026-12-24 10:00 МСК, +67ч) -> скрыт в findAll(), но НЕ удаляется cleanup
+        Flight farFuture = new Flight("FL-5", "S7", "S71005", day.plusDays(3), "DME", "SVX", day.plusDays(3).atTime(10, 0));
         flights.save(farFuture);
 
-        // 4. Задержанный рейс, у которого И фактический вылет уже прошёл (14:55 <= 15:00) -> удалить
+        // 5. Задержанный рейс, у которого И фактический вылет уже прошёл (14:55 <= 15:00) -> удалить
         Flight delayedDeparted = new Flight("FL-4", "S7", "S71004", day, "DME", "KZN", day.atTime(12, 0));
         delayedDeparted.applyDelay(day.atTime(14, 55), DelaySource.MANUAL, "Тех");
         flights.save(delayedDeparted);
@@ -103,10 +107,10 @@ class MskCleanupAndTokenTest {
         cases.insertIfAbsent(Case.open("CASE-1", "tok-1", "FL-1", bp1, day.atTime(13, 0), Duration.ofHours(12)));
         cases.insertIfAbsent(Case.open("CASE-2", "tok-2", "FL-2", bp2, day.atTime(13, 0), Duration.ofHours(12)));
 
-        // findAll() возвращает только рейсы в окне (15:00, 03:00] — здесь только FL-2
+        // findAll() возвращает только рейсы в 2-дневном окне (15:00 21.12, 15:00 23.12] — здесь FL-2 и FL-3
         List<Flight> visible = flights.findAll();
-        assertEquals(1, visible.size());
-        assertEquals("FL-2", visible.get(0).id());
+        assertEquals(2, visible.size());
+        assertEquals(List.of("FL-2", "FL-3"), visible.stream().map(Flight::id).toList());
 
         // Запуск джобы очистки
         DepartedFlightCleanupJob job = new DepartedFlightCleanupJob(flights, cases, fixedMsk);
@@ -116,7 +120,8 @@ class MskCleanupAndTokenTest {
         assertTrue(flights.findById("FL-1").isEmpty());
         assertTrue(flights.findById("FL-4").isEmpty());
         assertTrue(flights.findById("FL-2").isPresent(), "Задержанный рейс с будущим actual_departure нельзя удалять");
-        assertTrue(flights.findById("FL-3").isPresent(), "Будущий рейс за пределами 12ч окна нельзя удалять");
+        assertTrue(flights.findById("FL-3").isPresent(), "Рейс на 2-й день нельзя удалять");
+        assertTrue(flights.findById("FL-5").isPresent(), "Будущий рейс за пределами 48ч окна нельзя удалять");
 
         // Кейс вылетевшего FL-1 удалён полностью (включая индекс токена), кейс FL-2 сохранён
         assertTrue(cases.findById("CASE-1").isEmpty());
@@ -159,11 +164,11 @@ class MskCleanupAndTokenTest {
         assertTrue(selectSql.contains("COALESCE(d.new_departure_time, f.actual_departure, f.scheduled_departure) > ?"));
         assertTrue(selectSql.contains("COALESCE(d.new_departure_time, f.actual_departure, f.scheduled_departure) <= ?"));
 
-        // 12:00Z = 15:00+03:00 МСК; +12ч = 2026-12-22T03:00+03:00
+        // 12:00Z = 15:00+03:00 МСК; +48ч (2 дня) = 2026-12-23T15:00+03:00
         OffsetDateTime fromArg = (OffsetDateTime) capturedArgs.get(0)[0];
         OffsetDateTime toArg = (OffsetDateTime) capturedArgs.get(0)[1];
         assertEquals(OffsetDateTime.parse("2026-12-21T15:00:00+03:00"), fromArg);
-        assertEquals(OffsetDateTime.parse("2026-12-22T03:00:00+03:00"), toArg);
+        assertEquals(OffsetDateTime.parse("2026-12-23T15:00:00+03:00"), toArg);
 
         List<String> deleted = repo.deleteDepartedBefore(LocalDateTime.of(2026, 12, 21, 15, 0));
         assertEquals(List.of("FL-42"), deleted);

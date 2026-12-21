@@ -15,16 +15,24 @@ import ru.skycare.flight.domain.Flight;
 import ru.skycare.flight.domain.FlightRepository;
 
 public class InMemoryFlightRepository implements FlightRepository {
+    public static final int DEFAULT_WINDOW_HOURS = 48;
+
     private final Clock clock;
+    private final int windowHours;
     private final Map<String, Flight> byId = new LinkedHashMap<>();
     private final AtomicLong seq = new AtomicLong(2000);
 
     public InMemoryFlightRepository() {
-        this(MoscowTime.systemClock());
+        this(MoscowTime.systemClock(), DEFAULT_WINDOW_HOURS);
     }
 
     public InMemoryFlightRepository(Clock clock) {
+        this(clock, DEFAULT_WINDOW_HOURS);
+    }
+
+    public InMemoryFlightRepository(Clock clock, int windowHours) {
         this.clock = clock == null ? MoscowTime.systemClock() : clock;
+        this.windowHours = Math.max(1, windowHours);
     }
 
     @Override
@@ -44,7 +52,7 @@ public class InMemoryFlightRepository implements FlightRepository {
     @Override
     public synchronized List<Flight> findAll() {
         LocalDateTime now = LocalDateTime.now(clock);
-        LocalDateTime horizon = now.plusHours(12);
+        LocalDateTime horizon = now.plusHours(windowHours);
         return byId.values().stream()
                 .filter(f -> {
                     LocalDateTime dep = f.effectiveDeparture();

@@ -41,7 +41,7 @@ class GenerateDatasetRequest(BaseModel):
     passengers: int = Field(default=100_000, ge=100, le=200_000)
     days: int = Field(default=90, ge=2, le=180)
     flights_per_day: int = Field(default=100, ge=1, le=300)
-    checkins_window_hours: int = Field(default=12, ge=1, le=24)
+    checkins_window_hours: int = Field(default=48, ge=1, le=72)
     checkins_days: int = Field(default=1, ge=1, le=5)
     pax_per_flight: int = Field(default=200, ge=1, le=300)
     seed: int | None = None

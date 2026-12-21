@@ -5,6 +5,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -86,9 +87,13 @@ public class AppConfig {
      * В изолированных тестах без БД используется InMemoryFlightRepository.
      */
     @Bean
-    public FlightRepository flightRepository(ObjectProvider<JdbcTemplate> jdbcProvider, Clock clock) {
+    public FlightRepository flightRepository(ObjectProvider<JdbcTemplate> jdbcProvider,
+                                             Clock clock,
+                                             @Value("${skycare.flights.window-hours:48}") int windowHours) {
         JdbcTemplate jdbc = jdbcProvider.getIfAvailable();
-        return jdbc != null ? new JdbcFlightRepository(jdbc, clock) : new InMemoryFlightRepository(clock);
+        return jdbc != null
+                ? new JdbcFlightRepository(jdbc, clock, windowHours)
+                : new InMemoryFlightRepository(clock, windowHours);
     }
 
     @Bean
