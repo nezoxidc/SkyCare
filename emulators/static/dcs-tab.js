@@ -1,20 +1,39 @@
 (() => {
   const EMU_BASE = window.location.pathname.startsWith('/emulators-gate') ? '/emulators-gate' : '';
   const $ = (id) => document.getElementById(id);
+  const numFmt = new Intl.NumberFormat('ru-RU');
+  const MAX_FEED_ROWS = 15;
+  const POLL_MS = 1500;
+  const SNAPSHOT_EVERY = 3; // ~4.5s
 
-  if ($('link-download-flights')) {
-    $('link-download-flights').href = `${EMU_BASE}/api/dcs/dataset/flights.json`;
-  }
+  const esc = (v) => String(v ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
 
-  const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const isNum = (v) => v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v));
+  const fmtInt = (v) => numFmt.format(Math.max(0, Math.round(Number(v) || 0)));
+  const fmtRate = (v) => (isNum(v) ? Number(v).toFixed(1) : '0.0');
 
-  function showToast(msg) {
+  let isRunning = false;
+  let toggleBusy = false;
+  let lastPillRate = 5.0;
+  let rateDebounceTimer = null;
+  let rateDirtyUntil = 0;
+  let defaultsSynced = false;
+  let pollCounter = 0;
+  let dbFlightsCount = null;
+  let lastErrorText = '';
+  let localErrorText = '';
+
+  function showToast(msg, isError = false) {
     const t = $('toast');
     if (!t) return;
     t.textContent = msg;
-    t.classList.add('visible');
+    t.className = 'toast visible' + (isError ? ' error' : '');
     clearTimeout(t._tm);
-    t._tm = setTimeout(() => t.classList.remove('visible'), 2600);
+    t._tm = setTimeout(() => t.classList.remove('visible'), 2800);
   }
 
   async function req(url, body) {
@@ -26,423 +45,392 @@
     return data;
   }
 
-  function cfg() {
+  function connCfg() {
     return {
       target_url: ($('dcs-target')?.value || '').trim(),
       api_key: ($('dcs-key')?.value || '').trim(),
-      interval_sec: Math.max(0.05, parseFloat($('dcs-interval')?.value || '3.0') || 3.0),
-      jitter_sec: Math.max(0, parseFloat($('dcs-jitter')?.value || '1.0') || 0),
-      batch_size: Math.max(1, Math.min(50, parseInt($('dcs-batch')?.value || '1', 10) || 1)),
-      order_mode: $('dcs-order')?.value || 'nearest_first',
-      unique_only: $('dcs-unique') ? $('dcs-unique').checked : true,
-      max_events: Math.max(0, parseInt($('dcs-max')?.value || '0', 10) || 0),
     };
   }
 
-  function showBanner(kind, text) {
-    const b = $('dcs-result-banner');
-    if (!b) return;
-    b.style.display = 'block';
-    b.className = 'result-line ' + kind;
-    b.textContent = text;
+  function clampRate(val) {
+    const n = parseFloat(val);
+    if (!Number.isFinite(n)) return 5.0;
+    return Math.round(Math.max(0.5, Math.min(30, n)) * 2) / 2;
   }
 
-  function showOut(obj) {
-    const el = $('dcs-last-out');
-    if (el) el.textContent = JSON.stringify(obj, null, 2);
-    if (obj && typeof obj.http_status === 'number') {
-      if (obj.http_status === 200) showBanner('ok', `Регистрация принята и сохранена (${obj.duration_ms ?? '?'} мс)`);
-      else if (obj.http_status === 409) showBanner('warn', 'Дубликат отклонён: эта регистрация уже есть в системе');
-      else if (obj.http_status === 404) showBanner('warn', 'Рейс не найден. Сначала отправьте расписание рейсов кнопкой «Отправить расписание рейсов».');
-      else if (obj.http_status === 400) showBanner('err', `Ошибка проверки данных: ${obj.body?.error?.message || 'проверьте поля'}`);
-      else showBanner('err', obj.error || obj.body?.error?.message || `Ошибка обработки (${obj.http_status})`);
+  function currentRate() {
+    return clampRate($('dcs-rate-input')?.value ?? $('dcs-rate-slider')?.value ?? 5);
+  }
+
+  function syncPresetChips(rate) {
+    document.querySelectorAll('.dcs-preset-chip[data-rate]').forEach((chip) => {
+      const chipRate = parseFloat(chip.dataset.rate);
+      chip.classList.toggle('active', Math.abs(chipRate - rate) < 0.01);
+    });
+  }
+
+  function applyRateToInputs(rate) {
+    const r = clampRate(rate);
+    const slider = $('dcs-rate-slider');
+    const input = $('dcs-rate-input');
+    if (slider) slider.value = String(r);
+    if (input) input.value = String(r);
+    syncPresetChips(r);
+  }
+
+  function renderErrorLine() {
+    const el = $('dcs-error-line');
+    if (!el) return;
+    const text = localErrorText || lastErrorText;
+    if (text) {
+      el.textContent = text;
+      el.hidden = false;
+    } else {
+      el.textContent = '';
+      el.hidden = true;
     }
   }
 
-  let defaultsSynced = false;
+  function isNearestBucket(bucket) {
+    return String(bucket || '').trim().toLowerCase() === 'nearest';
+  }
+
+  function formatMskTime(raw) {
+    if (!raw) return '—';
+    const str = String(raw).trim();
+    const m = str.match(/(\d{2}:\d{2})/);
+    return m ? `${m[1]} МСК` : str;
+  }
+
+  function renderToggleAndPill(running, rate) {
+    const pill = $('dcs-stream-badge');
+    const pillText = $('dcs-stream-badge-text');
+    if (pill && pillText) {
+      pill.className = 'dcs-status-pill ' + (running ? 'is-live' : 'is-idle');
+      pillText.textContent = running ? `Поток идёт · ${fmtRate(rate)} рег/с` : 'Остановлен';
+    }
+
+    const btn = $('btn-dcs-toggle');
+    if (btn && !toggleBusy) {
+      btn.textContent = running ? 'Остановить поток' : 'Запустить поток';
+      btn.className = 'btn dcs-toggle-btn ' + (running ? 'btn-danger' : 'btn-primary');
+    }
+  }
+
+  function renderFlights(topFlights) {
+    const list = $('dcs-flights-list');
+    const meta = $('dcs-flights-meta');
+    if (!list) return;
+    const rows = Array.isArray(topFlights) ? topFlights : [];
+    if (meta) {
+      meta.textContent = rows.length ? `Ближайших рейсов: ${rows.length}` : 'Топ ближайших вылетов';
+    }
+    if (!rows.length) {
+      list.innerHTML = '<div class="dcs-empty">Нет активных рейсов в окне</div>';
+      return;
+    }
+    list.innerHTML = rows.map((f) => {
+      const filled = Math.max(0, Number(f.filled) || 0);
+      const target = Math.max(0, Number(f.target) || 0);
+      const pct = isNum(f.pct)
+        ? Math.max(0, Math.min(100, Math.round(Number(f.pct))))
+        : (target > 0 ? Math.min(100, Math.round((filled / target) * 100)) : 0);
+      const near = isNearestBucket(f.bucket);
+      const fillCls = pct >= 100 ? 'is-full' : (near ? '' : 'is-future');
+      const pillCls = near ? 'is-near' : 'is-future';
+      const pillLabel = near ? '≤12ч' : '12–48ч';
+      const route = `${esc(f.origin || '—')} → ${esc(f.destination || '—')}`;
+      return `
+        <div class="dcs-flight-row">
+          <div class="dcs-flight-top">
+            <div class="dcs-flight-id">
+              <span class="dcs-flight-num">${esc(f.flight_number || '—')}</span>
+              <span class="dcs-flight-route">${route}</span>
+            </div>
+            <div class="dcs-flight-meta">
+              <span class="dcs-flight-time">${esc(formatMskTime(f.scheduled_time))}</span>
+              <span class="dcs-bucket-pill ${pillCls}">${pillLabel}</span>
+            </div>
+          </div>
+          <div class="dcs-flight-bar-row">
+            <div class="dcs-flight-bar">
+              <div class="dcs-flight-bar-fill ${fillCls}" style="width:${pct}%"></div>
+            </div>
+            <div class="dcs-flight-count">${fmtInt(filled)} / ${fmtInt(target)} <span class="dcs-flight-pct">(${pct}%)</span></div>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  function renderFeed(events, running) {
+    const list = $('dcs-feed-list');
+    const meta = $('dcs-feed-meta');
+    if (!list) return;
+    const rows = Array.isArray(events) ? events.slice(0, MAX_FEED_ROWS) : [];
+    if (meta) {
+      meta.textContent = rows.length
+        ? `Последние ${rows.length} событий`
+        : (running ? 'Ожидание событий…' : 'Ожидание запуска');
+    }
+    if (!rows.length) {
+      list.innerHTML = `<div class="dcs-empty">${running ? 'Ожидание первых регистраций…' : 'Поток остановлен'}</div>`;
+      return;
+    }
+    list.innerHTML = rows.map((ev) => {
+      const code = Number(ev.http_status);
+      const dotCls = code === 200 ? 'is-ok' : (code === 409 ? 'is-warn' : 'is-err');
+      const near = isNearestBucket(ev.bucket);
+      const pillCls = near ? 'is-near' : 'is-future';
+      const pillLabel = near ? 'Ближ.' : 'Буд.';
+      const route = `${esc(ev.origin || '—')} → ${esc(ev.destination || '—')}`;
+      const codeText = Number.isFinite(code) && code > 0 ? String(code) : 'ERR';
+      return `
+        <div class="dcs-feed-row">
+          <span class="dcs-feed-dot ${dotCls}" title="HTTP ${esc(codeText)}" aria-label="HTTP ${esc(codeText)}"></span>
+          <div class="dcs-feed-main">
+            <div class="dcs-feed-top">
+              <span class="dcs-feed-flight">${esc(ev.flight_number || '—')}</span>
+              <span class="dcs-feed-route">${route} · ${esc(formatMskTime(ev.scheduled_time))}</span>
+              <span class="dcs-bucket-pill ${pillCls}">${pillLabel}</span>
+            </div>
+            <div class="dcs-feed-pax">${esc(ev.passenger_name || '—')}</div>
+          </div>
+          <div class="dcs-feed-right">
+            <span class="dcs-feed-pnr">${esc(ev.pnr || '—')} · ${esc(ev.seat || '—')}</span>
+            <span class="dcs-feed-code">${esc(codeText)}</span>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  function renderStatus(rs) {
+    isRunning = !!rs.running;
+
+    const poolSize = Math.max(0, Number(rs.pool_size) || 0);
+    const busy = Math.max(0, Number(rs.busy_passengers) || 0);
+    const free = Math.max(0, Number(rs.free_passengers) || 0);
+    const recycled = Math.max(0, Number(rs.recycled_total) || 0);
+    const activeFlights = Math.max(0, Number(rs.active_flights) || 0);
+    const sentTotal = Math.max(0, Number(rs.sent_total) || 0);
+    const targetRate = isNum(rs.rate_per_sec) ? Number(rs.rate_per_sec) : currentRate();
+    const actualRate = isNum(rs.actual_rate_per_sec) ? Number(rs.actual_rate_per_sec) : 0;
+
+    lastPillRate = isRunning ? (actualRate > 0 ? actualRate : targetRate) : targetRate;
+    renderToggleAndPill(isRunning, lastPillRate);
+
+    // Sync rate control only when user is not actively editing it
+    const activeEl = document.activeElement;
+    const editingRate = activeEl === $('dcs-rate-slider') || activeEl === $('dcs-rate-input');
+    if (!editingRate && Date.now() > rateDirtyUntil && isNum(rs.rate_per_sec)) {
+      applyRateToInputs(rs.rate_per_sec);
+    }
+
+    // Sidebar counter
+    const cnt = $('count-dcs');
+    if (cnt) cnt.textContent = String(sentTotal > 0 ? sentTotal : busy);
+
+    // Subtitle with actual pool size & horizon
+    const sub = $('dcs-subtitle');
+    if (sub && poolSize > 0) {
+      const horizon = Number(rs.horizon_hours) || 48;
+      sub.textContent = `Скользящий пул ${fmtInt(poolSize)} уникальных пассажиров · окно ${horizon} ч (МСК)`;
+    }
+
+    // KPI 1: Flights in window
+    if ($('dcs-kpi-flights')) $('dcs-kpi-flights').textContent = fmtInt(activeFlights);
+    if ($('dcs-kpi-flights-db')) {
+      $('dcs-kpi-flights-db').textContent = dbFlightsCount !== null ? `в БД: ${fmtInt(dbFlightsCount)}` : 'в БД: —';
+    }
+
+    // KPI 2: Busy passengers in pool
+    if ($('dcs-kpi-pool')) {
+      $('dcs-kpi-pool').innerHTML = `${fmtInt(busy)} <span class="dcs-kpi-denom">/ ${fmtInt(poolSize || 30000)}</span>`;
+    }
+    if ($('dcs-kpi-pool-bar')) {
+      const poolPct = poolSize > 0 ? Math.min(100, (busy / poolSize) * 100) : 0;
+      $('dcs-kpi-pool-bar').style.width = `${poolPct.toFixed(1)}%`;
+    }
+
+    // KPI 3: Throughput rate
+    if ($('dcs-kpi-rate')) $('dcs-kpi-rate').textContent = fmtRate(actualRate);
+    if ($('dcs-kpi-rate-target')) $('dcs-kpi-rate-target').textContent = `цель: ${fmtRate(targetRate)} рег/с`;
+
+    // KPI 4: Recycled passengers
+    if ($('dcs-kpi-recycled')) $('dcs-kpi-recycled').textContent = fmtInt(recycled);
+    if ($('dcs-kpi-free')) $('dcs-kpi-free').textContent = `свободно: ${fmtInt(free)}`;
+
+    // Static 70/30 distribution bar + live fact ratio
+    const nearProb = isNum(rs.nearest_prob_pct) ? Number(rs.nearest_prob_pct) : 70;
+    const futureProb = isNum(rs.future_prob_pct) ? Number(rs.future_prob_pct) : 30;
+    if ($('dcs-dist-near-seg')) $('dcs-dist-near-seg').style.width = `${nearProb}%`;
+    if ($('dcs-dist-future-seg')) $('dcs-dist-future-seg').style.width = `${futureProb}%`;
+    if ($('dcs-dist-near-label')) $('dcs-dist-near-label').textContent = `${nearProb}% ближайшие (≤ 12 ч)`;
+    if ($('dcs-dist-future-label')) $('dcs-dist-future-label').textContent = `${futureProb}% будущие (12–48 ч)`;
+
+    const nearPicked = Math.max(0, Number(rs.nearest_picked_total) || 0);
+    const futurePicked = Math.max(0, Number(rs.future_picked_total) || 0);
+    const totalPicked = nearPicked + futurePicked;
+    if ($('dcs-dist-fact')) {
+      if (totalPicked > 0) {
+        const nearPct = Math.round((nearPicked / totalPicked) * 100);
+        const futurePct = 100 - nearPct;
+        $('dcs-dist-fact').textContent = `факт: ${nearPct}% / ${futurePct}%`;
+      } else {
+        $('dcs-dist-fact').textContent = 'факт: — / —';
+      }
+    }
+
+    // Backend-reported stream error (non-noisy)
+    lastErrorText = rs.last_error ? String(rs.last_error) : '';
+    renderErrorLine();
+
+    // Live panels
+    renderFlights(rs.top_flights);
+    renderFeed(rs.recent_events, isRunning);
+  }
 
   async function refreshBackendSnapshot() {
     try {
-      const c = cfg();
-      const params = { limit: '8' };
+      const c = connCfg();
+      const params = { limit: '1' };
       if (c.target_url) params.target_url = c.target_url;
       if (c.api_key) params.api_key = c.api_key;
-      const qs = new URLSearchParams(params);
-      const snap = await req(`${EMU_BASE}/api/dcs/backend-snapshot?` + qs.toString());
-      if (snap.connected && snap.stats) {
-        const flCount = Number(snap.stats.flights_count ?? 0);
-        if ($('pg-flights')) $('pg-flights').textContent = String(flCount);
-        if ($('pg-passengers')) $('pg-passengers').textContent = String(snap.stats.passengers_count ?? snap.stats.check_ins_count ?? 0);
-        if ($('pg-checkins')) $('pg-checkins').textContent = String(snap.stats.check_ins_count ?? 0);
-        if ($('pg-dups')) $('pg-dups').textContent = String(snap.stats.duplicates_rejected ?? 0);
-        const s2 = $('step2-badge');
-        if (s2) {
-          s2.textContent = flCount > 0 ? `В системе: ${flCount}` : 'Ожидает';
-          s2.className = 'badge ' + (flCount > 0 ? 'badge-ok' : 'badge-muted');
-        }
-
-        const tbody = $('dcs-recent-body');
-        if (tbody) {
-          const rows = snap.recent || [];
-          if (!rows.length) {
-            tbody.innerHTML = '<tr><td colspan="4" class="empty-state">Принятых регистраций пока нет. Запустите поток или отправьте одну запись.</td></tr>';
-          } else {
-            tbody.innerHTML = rows.map(r => {
-              const paxName = r.full_name || [r.surname, r.given_name].filter(Boolean).join(' ') || '—';
-              const paxMeta = [r.phone, r.citizenship, r.document_type].filter(Boolean).join(' · ');
-              return `
-              <tr>
-                <td>
-                  <strong class="mono">${esc(r.flight_number)}</strong>
-                  <div style="font-size:11px; color:var(--muted)">${esc(r.origin)}→${esc(r.destination)} · ${esc(r.flight_date)}</div>
-                </td>
-                <td>
-                  <strong>${esc(paxName)}</strong>
-                  ${paxMeta ? `<div style="font-size:11px; color:var(--muted)">${esc(paxMeta)}</div>` : ''}
-                </td>
-                <td class="mono">${esc(r.pnr)} / ${esc(r.seat)}</td>
-                <td>
-                  <button class="btn btn-sm" type="button" data-copy-bc="${esc(r.barcode)}">Копировать</button>
-                </td>
-              </tr>
-            `;
-            }).join('');
-            tbody.querySelectorAll('[data-copy-bc]').forEach(btn => {
-              btn.addEventListener('click', async () => {
-                try {
-                  await navigator.clipboard.writeText(btn.dataset.copyBc);
-                  showToast('Штрихкод посадочного скопирован');
-                } catch {
-                  showToast(btn.dataset.copyBc);
-                }
-              });
-            });
-          }
+      const snap = await req(`${EMU_BASE}/api/dcs/backend-snapshot?` + new URLSearchParams(params).toString());
+      if (snap && snap.connected && snap.stats) {
+        dbFlightsCount = Number(snap.stats.flights_count ?? 0);
+        if ($('dcs-kpi-flights-db')) {
+          $('dcs-kpi-flights-db').textContent = `в БД: ${fmtInt(dbFlightsCount)}`;
         }
       }
-    } catch {}
+    } catch {
+      // silent during background poll
+    }
   }
 
-  async function refreshDcs() {
+  async function syncConnectionPlaceholder() {
+    if (defaultsSynced) return;
+    defaultsSynced = true;
     try {
       const s = await req(`${EMU_BASE}/api/dcs/status`);
-      if (!defaultsSynced) {
-        defaultsSynced = true;
-        if (s.target_url && $('dcs-target')) {
-          $('dcs-target').placeholder = `Из .env (${s.target_url})`;
-        }
+      if (s && s.target_url && $('dcs-target')) {
+        $('dcs-target').placeholder = `Из .env (${s.target_url})`;
       }
+    } catch {
+      // silent
+    }
+  }
 
-      const badge = $('dcs-stream-badge');
-      if (badge) {
-        badge.textContent = s.running
-          ? `Поток идёт (${s.batch_size || 1} шт / ${s.interval_sec}с ±${s.jitter_sec}с)`
-          : 'Поток остановлен';
-        badge.className = 'badge ' + (s.running ? 'badge-ok' : 'badge-muted');
-      }
-      const s3 = $('step3-badge');
-      if (s3) {
-        s3.textContent = s.running ? 'Активен' : (s.sent_total > 0 ? `Отправлено: ${s.sent_total}` : 'Готов');
-        s3.className = 'badge ' + (s.running || s.accepted > 0 ? 'badge-ok' : 'badge-muted');
-      }
-      const cnt = $('count-dcs');
-      if (cnt) cnt.textContent = String(s.sent_total || 0);
-
-      const s1 = $('step1-badge');
-      const info = $('dcs-dataset-info');
-      if (s.dataset) {
-        if (s1) { s1.textContent = 'Готово'; s1.className = 'badge badge-ok'; }
-        if (info) {
-          const rem = typeof s.remaining_unique === 'number' ? ` · осталось уникальных: ${s.remaining_unique}` : '';
-          info.textContent =
-            `Пассажиров: ${s.dataset.passengers_count} · рейсов: ${s.dataset.flights_count} · регистраций: ${s.dataset.check_ins_count}${rem}` +
-            (s.sent_total > 0 ? ` · отправлено: ${s.sent_total} (принято: ${s.accepted}, дубли: ${s.duplicates}, ошибки: ${s.errors})` : '');
-        }
-      } else {
-        if (s1) { s1.textContent = 'Не создан'; s1.className = 'badge badge-muted'; }
-        if (info) info.textContent = 'Датасет ещё не создан — нажмите «Сгенерировать датасет».';
-      }
-      if (s.last_response && s.running) showOut(s.last_response);
-    } catch {}
+  async function refreshRolling(forceSnapshot = false) {
     try {
       const rs = await req(`${EMU_BASE}/api/dcs/rolling/status`);
-      const s4 = $('step4-badge');
-      const rInfo = $('rolling-pool-info');
-      if (s4) {
-        s4.textContent = rs.running ? `Активен (${rs.avg_target_fill_pct}% посадка)` : (rs.sent_total > 0 ? 'Остановлен' : 'Готов');
-        s4.className = 'badge ' + (rs.running ? 'badge-ok' : 'badge-muted');
-      }
-      if (rInfo && (rs.running || rs.sent_total > 0 || rs.busy_passengers > 0)) {
-        rInfo.textContent =
-          `Пул: ${rs.pool_size} · в рейсах: ${rs.busy_passengers} · свободно: ${rs.free_passengers} · переиспользовано: ${rs.recycled_total} · ` +
-          `рейсов в окне: ${rs.active_flights} · отправлено: ${rs.sent_total} (принято: ${rs.accepted}, ошибки: ${rs.errors})`;
-      }
-    } catch {}
-    await refreshBackendSnapshot();
+      renderStatus(rs);
+    } catch {
+      // silent during background poll
+    }
+
+    const shouldSnap = forceSnapshot || pollCounter % SNAPSHOT_EVERY === 0;
+    pollCounter += 1;
+    if (shouldSnap) {
+      await refreshBackendSnapshot();
+    }
   }
 
-  function makeTemplate(kind) {
-    const tag = String(Date.now()).slice(-6);
-    const mskOffsetMs = 3 * 60 * 60 * 1000;
-    const tomorrow = new Date(Date.now() + mskOffsetMs + 86400000).toISOString().slice(0, 10);
-    if (kind === 'ru') {
-      return {
-        event_id: `MANUAL-RU-${tag}`,
-        flight_number: 'S71001',
-        flight_date: tomorrow,
-        full_name: 'SMIRNOV ARTEM SERGEEVICH',
-        phone: '+79161234567',
-        passenger: {
-          external_id: `PAX-MANUAL-${tag}`,
-          full_name: 'SMIRNOV ARTEM SERGEEVICH',
-          surname: 'SMIRNOV',
-          given_name: 'ARTEM',
-          patronymic: 'SERGEEVICH',
-          birth_date: '1999-05-14',
-          gender: 'M',
-          citizenship: 'RU',
-          document_type: 'RU_PASSPORT',
-          document_number: `4518${tag}`,
-          phone: '+79161234567',
-          email: 'artem.smirnov@skycare.test'
-        },
-        pnr: `R${tag.slice(1, 6)}`,
-        seat: '12A',
-        compartment: 'Y',
-        sequence_number: '0042',
-        barcode: `M1SMIRNOV/ARTEM       ER${tag.slice(1, 6)} DMEOVBS7 1001 343Y012A0042 000 TEL:+79161234567`,
-        provider: 's7_dcs'
-      };
+  async function sendLiveRate(rate) {
+    if (!isRunning) return;
+    try {
+      await req(`${EMU_BASE}/api/dcs/rolling/rate`, { rate_per_sec: rate });
+      localErrorText = '';
+      renderErrorLine();
+      await refreshRolling(false);
+    } catch (e) {
+      showToast(e.message, true);
     }
-    if (kind === 'de') {
-      return {
-        event_id: `MANUAL-DE-${tag}`,
-        flight_number: 'S71025',
-        flight_date: tomorrow,
-        full_name: 'MULLER LUKAS',
-        phone: '+491701234567',
-        passenger: {
-          external_id: `PAX-DE-${tag}`,
-          full_name: 'MULLER LUKAS',
-          surname: 'MULLER',
-          given_name: 'LUKAS',
-          patronymic: null,
-          birth_date: '1991-09-22',
-          gender: 'M',
-          citizenship: 'DE',
-          document_type: 'FOREIGN_PASSPORT',
-          document_number: `C01X${tag}`,
-          phone: '+491701234567',
-          email: 'lukas.muller@skycare.test'
-        },
-        pnr: `D${tag.slice(1, 6)}`,
-        seat: '8F',
-        compartment: 'Y',
-        sequence_number: '0019',
-        barcode: `M1MULLER/LUKAS        ED${tag.slice(1, 6)} DMEISTS7 1025 343Y008F0019 000 TEL:+491701234567`,
-        provider: 's7_dcs'
-      };
-    }
-    return {
-      event_id: `MANUAL-BAD-${tag}`,
-      flight_number: 'S71001',
-      flight_date: tomorrow,
-      passenger: {
-        surname: '',
-        given_name: 'TEST',
-        birth_date: '2099-01-01',
-        gender: 'M',
-        citizenship: 'RU',
-        document_type: 'RU_PASSPORT',
-        document_number: '0000'
-      },
-      pnr: 'BAD123',
-      seat: '1A',
-      barcode: 'INVALID'
-    };
   }
 
-  $('btn-tpl-ru')?.addEventListener('click', () => {
-    $('dcs-custom-json').value = JSON.stringify(makeTemplate('ru'), null, 2);
-    showToast('Подставлен шаблон пассажира РФ');
-  });
-  $('btn-tpl-de')?.addEventListener('click', () => {
-    $('dcs-custom-json').value = JSON.stringify(makeTemplate('de'), null, 2);
-    showToast('Подставлен шаблон иностранного пассажира');
-  });
-  $('btn-tpl-bad')?.addEventListener('click', () => {
-    $('dcs-custom-json').value = JSON.stringify(makeTemplate('bad'), null, 2);
-    showToast('Подставлен некорректный шаблон для проверки валидации');
+  function scheduleRateUpdate(rawVal, immediate = false) {
+    const rate = clampRate(rawVal);
+    applyRateToInputs(rate);
+    rateDirtyUntil = Date.now() + 2500;
+    if ($('dcs-kpi-rate-target')) {
+      $('dcs-kpi-rate-target').textContent = `цель: ${fmtRate(rate)} рег/с`;
+    }
+    clearTimeout(rateDebounceTimer);
+    if (!isRunning) return;
+    if (immediate) {
+      sendLiveRate(rate);
+    } else {
+      rateDebounceTimer = setTimeout(() => sendLiveRate(rate), 250);
+    }
+  }
+
+  // ---- Event Listeners ----
+  $('dcs-rate-slider')?.addEventListener('input', (e) => {
+    scheduleRateUpdate(e.target.value, false);
   });
 
-  $('btn-dcs-refresh-db')?.addEventListener('click', async () => {
-    await refreshBackendSnapshot();
-    showToast('Список обновлён');
-  });
-
-  $('btn-dcs-gen')?.addEventListener('click', async () => {
-    const winH = Math.max(1, Math.min(72, parseInt($('dcs-win-hours')?.value || '48', 10) || 48));
-    const paxPer = Math.max(10, Math.min(300, parseInt($('dcs-pax-flight')?.value || '200', 10) || 200));
-    showBanner('warn', `Генерация уникальных пассажиров (окно ${winH} ч МСК, до ${paxPer} пасс./рейс)…`);
-    try {
-      const res = await req(`${EMU_BASE}/api/dcs/dataset/generate`, {
-        checkins_window_hours: winH,
-        pax_per_flight: paxPer,
-      });
-      showOut(res);
-      showBanner('ok', `Датасет готов за ${res.dataset.elapsed_sec} с (${res.dataset.check_ins_count} уникальных регистраций)`);
-      showToast('Датасет готов');
-      await refreshDcs();
-    } catch (e) {
-      showBanner('err', e.message);
-      showOut({ error: e.message });
+  $('dcs-rate-input')?.addEventListener('input', (e) => {
+    const raw = parseFloat(e.target.value);
+    if (!Number.isFinite(raw)) return;
+    const clamped = clampRate(raw);
+    if ($('dcs-rate-slider')) $('dcs-rate-slider').value = String(clamped);
+    syncPresetChips(clamped);
+    rateDirtyUntil = Date.now() + 2500;
+    if ($('dcs-kpi-rate-target')) {
+      $('dcs-kpi-rate-target').textContent = `цель: ${fmtRate(clamped)} рег/с`;
+    }
+    clearTimeout(rateDebounceTimer);
+    if (isRunning) {
+      rateDebounceTimer = setTimeout(() => sendLiveRate(clamped), 350);
     }
   });
 
-  $('btn-dcs-push-flights')?.addEventListener('click', async () => {
-    const c = cfg();
-    const rawLimit = parseInt($('dcs-flights-limit')?.value || '1000', 10);
-    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(10000, rawLimit)) : 1000;
-    showBanner('warn', `Отправка расписания рейсов (${limit} шт.) в SkyCare по X-Api-Key…`);
+  $('dcs-rate-input')?.addEventListener('change', (e) => {
+    scheduleRateUpdate(e.target.value, true);
+  });
+
+  document.querySelectorAll('.dcs-preset-chip[data-rate]').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      scheduleRateUpdate(chip.dataset.rate, true);
+    });
+  });
+
+  $('btn-dcs-toggle')?.addEventListener('click', async () => {
+    if (toggleBusy) return;
+    const btn = $('btn-dcs-toggle');
+    toggleBusy = true;
+    if (btn) btn.disabled = true;
+    localErrorText = '';
+    renderErrorLine();
+
     try {
-      const res = await req(`${EMU_BASE}/api/dcs/push/flights`, {
-        target_url: c.target_url,
-        api_key: c.api_key,
-        limit,
-      });
-      showOut(res);
-      showBanner('ok', `Отправлено рейсов: ${res.flights_sent} за ${res.elapsed_sec} с`);
-      showToast(`Расписание отправлено (${res.flights_sent} рейсов)`);
-      await refreshDcs();
+      if (isRunning) {
+        await req(`${EMU_BASE}/api/dcs/rolling/stop`, {});
+        showToast('Поток DCS остановлен');
+      } else {
+        const c = connCfg();
+        const rate = currentRate();
+        await req(`${EMU_BASE}/api/dcs/rolling/start`, {
+          target_url: c.target_url,
+          api_key: c.api_key,
+          rate_per_sec: rate,
+        });
+        showToast(`Поток запущен (${fmtRate(rate)} рег/с)`);
+      }
+      await refreshRolling(true);
     } catch (e) {
-      showBanner('err', e.message);
-      showOut({ error: e.message });
+      localErrorText = e.message || 'Не удалось переключить поток';
+      renderErrorLine();
+      showToast(localErrorText, true);
+    } finally {
+      toggleBusy = false;
+      if (btn) btn.disabled = false;
+      renderToggleAndPill(isRunning, isRunning ? lastPillRate : currentRate());
     }
   });
 
-  $('btn-dcs-start')?.addEventListener('click', async () => {
-    try {
-      showOut(await req(`${EMU_BASE}/api/dcs/stream/start`, cfg()));
-      showBanner('ok', 'Фоновый поток регистраций запущен');
-      await refreshDcs();
-    } catch (e) {
-      showBanner('err', e.message);
-      showOut({ error: e.message });
-    }
-  });
-
-  $('btn-dcs-stop')?.addEventListener('click', async () => {
-    try {
-      showOut(await req(`${EMU_BASE}/api/dcs/stream/stop`, {}));
-      showBanner('warn', 'Поток остановлен');
-      await refreshDcs();
-    } catch (e) {
-      showOut({ error: e.message });
-    }
-  });
-
-  $('btn-dcs-send-one')?.addEventListener('click', async () => {
-    try {
-      const c = cfg();
-      const r = await req(`${EMU_BASE}/api/dcs/send-one`, {
-        target_url: c.target_url,
-        api_key: c.api_key,
-        order_mode: c.order_mode,
-        unique_only: c.unique_only,
-      });
-      showOut(r.result);
-      await refreshDcs();
-    } catch (e) {
-      showBanner('err', e.message);
-      showOut({ error: e.message });
-    }
-  });
-
-  $('btn-dcs-dup')?.addEventListener('click', async () => {
-    try {
-      const c = cfg();
-      const r = await req(`${EMU_BASE}/api/dcs/send-duplicate`, { target_url: c.target_url, api_key: c.api_key });
-      showOut(r.result);
-      await refreshDcs();
-    } catch (e) {
-      showBanner('err', e.message);
-      showOut({ error: e.message });
-    }
-  });
-
-  $('btn-dcs-send-custom')?.addEventListener('click', async () => {
-    try {
-      const raw = ($('dcs-custom-json')?.value || '').trim();
-      if (!raw) throw new Error('Выберите шаблон или вставьте JSON');
-      const parsed = JSON.parse(raw);
-      const c = cfg();
-      const r = await req(`${EMU_BASE}/api/dcs/send-one`, { target_url: c.target_url, api_key: c.api_key, custom_payload: parsed });
-      showOut(r.result);
-      await refreshDcs();
-    } catch (e) {
-      showBanner('err', e.message);
-      showOut({ error: e.message });
-    }
-  });
-
-  $('btn-dcs-load')?.addEventListener('click', async () => {
-    const c = cfg();
-    const cnt = Math.max(10, Math.min(10000, parseInt($('dcs-load-count')?.value || '500', 10) || 500));
-    showBanner('warn', `Выполняется нагрузочный прогон (${cnt} уникальных регистраций)…`);
-    try {
-      const res = await req(`${EMU_BASE}/api/dcs/load-test`, {
-        target_url: c.target_url,
-        api_key: c.api_key,
-        count: cnt,
-        concurrency: 12,
-        order_mode: c.order_mode,
-        unique_only: c.unique_only,
-      });
-      showOut(res);
-      showBanner('ok', `Готово: ${res.sent} шт. за ${res.elapsed_sec} с (${res.throughput_rps} req/s, p95=${res.latency_ms.p95} мс)`);
-      await refreshDcs();
-    } catch (e) {
-      showBanner('err', e.message);
-      showOut({ error: e.message });
-    }
-  });
-
-  $('btn-roll-start')?.addEventListener('click', async () => {
-    const c = cfg();
-    const payload = {
-      target_url: c.target_url,
-      api_key: c.api_key,
-      pool_size: Math.max(100, Math.min(200000, parseInt($('roll-pool')?.value || '30000', 10) || 30000)),
-      flights_per_day: 100,
-      horizon_hours: 48,
-      checkin_open_hours: Math.max(1, Math.min(48, parseInt($('roll-open')?.value || '36', 10) || 36)),
-      target_load_pct: Math.max(10, Math.min(100, parseInt($('roll-load')?.value || '92', 10) || 92)),
-      cooldown_minutes: Math.max(0, Math.min(1440, parseInt($('roll-cooldown')?.value || '120', 10) || 120)),
-      interval_sec: Math.max(0.05, Math.min(60, parseFloat($('roll-interval')?.value || '0.5') || 0.5)),
-      batch_size: Math.max(1, Math.min(50, parseInt($('roll-batch')?.value || '5', 10) || 5)),
-    };
-    showBanner('warn', `Запуск скользящего пула (${payload.pool_size} уникальных пассажиров)…`);
-    try {
-      const res = await req(`${EMU_BASE}/api/dcs/rolling/start`, payload);
-      showOut(res);
-      showBanner('ok', `Скользящий пул запущен (свободно: ${res.free_passengers} из ${res.pool_size})`);
-      await refreshDcs();
-    } catch (e) {
-      showBanner('err', e.message);
-      showOut({ error: e.message });
-    }
-  });
-
-  $('btn-roll-stop')?.addEventListener('click', async () => {
-    try {
-      showOut(await req(`${EMU_BASE}/api/dcs/rolling/stop`, {}));
-      showBanner('warn', 'Скользящий пул остановлен');
-      await refreshDcs();
-    } catch (e) {
-      showOut({ error: e.message });
-    }
-  });
-
-  setInterval(refreshDcs, 2500);
-  refreshDcs();
+  syncConnectionPlaceholder();
+  refreshRolling(true);
+  setInterval(() => refreshRolling(false), POLL_MS);
 })();

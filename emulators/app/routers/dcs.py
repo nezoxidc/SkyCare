@@ -22,6 +22,7 @@ from app.rolling_pool import (
     DEFAULT_FLIGHTS_PER_DAY,
     DEFAULT_HORIZON_HOURS,
     DEFAULT_POOL_SIZE,
+    DEFAULT_RATE_PER_SEC,
     DEFAULT_TARGET_LOAD_PCT,
     RollingPoolManager,
     rolling_worker,
@@ -281,8 +282,26 @@ class RollingStartRequest(BaseModel):
     checkin_open_hours: int = Field(default=DEFAULT_CHECKIN_OPEN_HOURS, ge=1, le=72)
     target_load_pct: int = Field(default=DEFAULT_TARGET_LOAD_PCT, ge=10, le=100)
     cooldown_minutes: int = Field(default=DEFAULT_COOLDOWN_MINUTES, ge=0, le=1440)
-    interval_sec: float = Field(default=0.5, ge=0.05, le=60.0)
-    batch_size: int = Field(default=5, ge=1, le=50)
+    rate_per_sec: float | None = Field(default=None, ge=0.1, le=50.0)
+    interval_sec: float | None = Field(default=None, ge=0.05, le=60.0)
+    batch_size: int | None = Field(default=None, ge=1, le=50)
+
+
+class RollingRateRequest(BaseModel):
+    rate_per_sec: float = Field(ge=0.1, le=50.0)
+
+
+def _apply_rolling_pacing(pool: RollingPoolManager, req: RollingStartRequest) -> None:
+    if req.rate_per_sec is not None:
+        pool.set_rate(req.rate_per_sec)
+    elif req.interval_sec is not None or req.batch_size is not None:
+        interval = req.interval_sec if req.interval_sec is not None else pool.interval_sec
+        batch = req.batch_size if req.batch_size is not None else pool.batch_size
+        pool.interval_sec = interval
+        pool.batch_size = batch
+        pool.rate_per_sec = round(max(0.1, min(50.0, batch / interval)), 2)
+    else:
+        pool.set_rate(DEFAULT_RATE_PER_SEC)
 
 
 async def _post_checkin(client: httpx.AsyncClient, target_url: str, api_key: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -584,13 +603,18 @@ async def rolling_start(req: RollingStartRequest) -> dict[str, Any]:
     rolling_pool.checkin_open_hours = min(req.checkin_open_hours, req.horizon_hours)
     rolling_pool.target_load_pct = req.target_load_pct
     rolling_pool.cooldown_minutes = req.cooldown_minutes
-    rolling_pool.interval_sec = req.interval_sec
-    rolling_pool.batch_size = req.batch_size
+    _apply_rolling_pacing(rolling_pool, req)
     rolling_pool.gen_dir = GEN_DIR
     await asyncio.to_thread(rolling_pool.ensure_pool, req.pool_size)
     rolling_pool.running = True
     rolling_pool.task = asyncio.create_task(rolling_worker(rolling_pool))
     return {"status": "started", **rolling_pool.snapshot()}
+
+
+@router.post("/rolling/rate", summary="Обновить частоту скользящего потока на лету (рег/с)")
+async def rolling_set_rate(req: RollingRateRequest) -> dict[str, Any]:
+    applied = rolling_pool.set_rate(req.rate_per_sec)
+    return {"status": "updated", "rate_per_sec": applied, **rolling_pool.snapshot()}
 
 
 @router.post("/rolling/stop", summary="Остановить скользящий поток пассажиров")
@@ -613,7 +637,7 @@ async def rolling_tick(req: RollingStartRequest | None = None) -> dict[str, Any]
         rolling_pool.checkin_open_hours = min(req.checkin_open_hours, req.horizon_hours)
         rolling_pool.target_load_pct = req.target_load_pct
         rolling_pool.cooldown_minutes = req.cooldown_minutes
-        rolling_pool.batch_size = req.batch_size
+        _apply_rolling_pacing(rolling_pool, req)
     rolling_pool.gen_dir = GEN_DIR
     async with httpx.AsyncClient(timeout=20.0, trust_env=False) as client:
         res = await run_rolling_tick(rolling_pool, client)

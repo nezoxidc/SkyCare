@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import os
 import random
 import time
@@ -26,9 +27,27 @@ from scripts.generate_s7_dataset import (
 DEFAULT_POOL_SIZE = 30_000
 DEFAULT_FLIGHTS_PER_DAY = 100
 DEFAULT_HORIZON_HOURS = 48
-DEFAULT_CHECKIN_OPEN_HOURS = 36
+DEFAULT_CHECKIN_OPEN_HOURS = 48
 DEFAULT_TARGET_LOAD_PCT = 92
 DEFAULT_COOLDOWN_MINUTES = 120
+DEFAULT_RATE_PER_SEC = 5.0
+NEAREST_BUCKET_HOURS = 12
+NEAREST_PROBABILITY = 0.70
+RECENT_EVENTS_LIMIT = 25
+TOP_FLIGHTS_LIMIT = 10
+RATE_WINDOW_SEC = 10.0
+
+
+def compute_pacing(rate_per_sec: float) -> tuple[float, int]:
+    """Переводит целевую частоту (рег/с) в пару (interval_sec, batch_size)."""
+    rate = max(0.1, min(50.0, float(rate_per_sec)))
+    if rate <= 2.0:
+        batch_size = 1
+        interval_sec = round(1.0 / rate, 4)
+    else:
+        batch_size = min(20, max(2, math.ceil(rate / 2.0)))
+        interval_sec = round(batch_size / rate, 4)
+    return interval_sec, batch_size
 
 
 def _random_pnr(rng: random.Random) -> str:
@@ -93,8 +112,8 @@ class RollingPoolManager:
         self.checkin_open_hours: int = DEFAULT_CHECKIN_OPEN_HOURS
         self.target_load_pct: int = DEFAULT_TARGET_LOAD_PCT
         self.cooldown_minutes: int = DEFAULT_COOLDOWN_MINUTES
-        self.interval_sec: float = 0.5
-        self.batch_size: int = 5
+        self.rate_per_sec: float = DEFAULT_RATE_PER_SEC
+        self.interval_sec, self.batch_size = compute_pacing(self.rate_per_sec)
         self.target_url: str = os.getenv("SKYCARE_BACKEND_URL", "http://127.0.0.1:8080").rstrip("/")
         self.api_key: str = os.getenv("SKYCARE_DCS_API_KEY", "skycare-dcs-demo-key")
 
@@ -113,11 +132,63 @@ class RollingPoolManager:
         self.errors: int = 0
         self.recycled_total: int = 0
         self.flights_pushed_total: int = 0
+        self.nearest_picked_total: int = 0
+        self.future_picked_total: int = 0
+        self.recent_events: deque[dict[str, Any]] = deque(maxlen=RECENT_EVENTS_LIMIT)
+        self._send_timestamps: deque[float] = deque()
         self.last_tick_at: str | None = None
         self.last_error: str | None = None
         self.last_response: dict[str, Any] | None = None
         self._last_saved_ts: float = 0.0
         self._state_loaded: bool = False
+
+    def set_rate(self, rate_per_sec: float) -> float:
+        clamped = round(max(0.1, min(50.0, float(rate_per_sec))), 2)
+        self.rate_per_sec = clamped
+        self.interval_sec, self.batch_size = compute_pacing(clamped)
+        return clamped
+
+    def actual_rate_per_sec(self, now_mono: float | None = None) -> float:
+        cur = now_mono if now_mono is not None else time.monotonic()
+        cutoff = cur - RATE_WINDOW_SEC
+        while self._send_timestamps and self._send_timestamps[0] < cutoff:
+            self._send_timestamps.popleft()
+        count = len(self._send_timestamps)
+        if count == 0:
+            return 0.0
+        span = max(1.0, min(RATE_WINDOW_SEC, cur - self._send_timestamps[0]))
+        return round(count / span, 2)
+
+    def _record_send_event(self, event: dict[str, Any], http_status: int, sent_at: str) -> None:
+        now_mono = time.monotonic()
+        self._send_timestamps.append(now_mono)
+        cutoff = now_mono - RATE_WINDOW_SEC
+        while self._send_timestamps and self._send_timestamps[0] < cutoff:
+            self._send_timestamps.popleft()
+        sched_raw = str(event.get("scheduled_departure") or "")
+        sched_time = sched_raw[11:16] if len(sched_raw) >= 16 else ""
+        pax = event.get("passenger") if isinstance(event.get("passenger"), dict) else {}
+        pax_name = (
+            pax.get("full_name")
+            or f"{pax.get('surname', '')} {pax.get('given_name', '')}".strip()
+            or str(event.get("full_name") or "")
+        )
+        self.recent_events.appendleft(
+            {
+                "event_id": event.get("event_id"),
+                "flight_number": event.get("flight_number"),
+                "origin": event.get("origin"),
+                "destination": event.get("destination"),
+                "flight_date": event.get("flight_date"),
+                "scheduled_time": sched_time,
+                "bucket": event.get("bucket") or "nearest",
+                "passenger_name": pax_name,
+                "pnr": event.get("pnr"),
+                "seat": event.get("seat"),
+                "http_status": http_status,
+                "sent_at": sent_at,
+            }
+        )
 
     def _passengers_path(self) -> Path:
         return self.gen_dir / "passengers.json"
@@ -174,6 +245,8 @@ class RollingPoolManager:
             self.free_pax = deque(i for i in range(self.pool_size) if i not in busy_set)
             self.recycled_total = int(data.get("recycled_total", 0))
             self.flights_pushed_total = int(data.get("flights_pushed_total", 0))
+            self.nearest_picked_total = int(data.get("nearest_picked_total", 0))
+            self.future_picked_total = int(data.get("future_picked_total", 0))
         except Exception:
             pass
 
@@ -187,6 +260,8 @@ class RollingPoolManager:
                 "pool_size": self.pool_size,
                 "recycled_total": self.recycled_total,
                 "flights_pushed_total": self.flights_pushed_total,
+                "nearest_picked_total": self.nearest_picked_total,
+                "future_picked_total": self.future_picked_total,
                 "busy_pax": {str(k): v.isoformat(timespec="seconds") for k, v in self.busy_pax.items()},
             }
             self._state_path().write_text(json.dumps(payload), encoding="utf-8")
@@ -282,6 +357,7 @@ class RollingPoolManager:
         self.ensure_horizon_flights(ref)
 
         open_end = ref + timedelta(hours=max(1, self.checkin_open_hours))
+        nearest_end = ref + timedelta(hours=NEAREST_BUCKET_HOURS)
         eligible = [
             af
             for af in self.active_flights.values()
@@ -289,23 +365,50 @@ class RollingPoolManager:
             and ref + timedelta(minutes=5) < af.sched_dt <= open_end
             and af.seat_available() > 0
         ]
-        # Сначала дозаполняем самые ближайшие вылеты (наименьшее оставшееся время до вылета)
-        eligible.sort(key=lambda af: (af.sched_dt, len(af.assigned_pax), af.flight["flight_number"]))
+        # Статичное распределение: 70% ближайшие (<= 12 ч), 30% будущие (12..48 ч) по МСК
+        nearest_bucket = [af for af in eligible if af.sched_dt <= nearest_end]
+        future_bucket = [af for af in eligible if af.sched_dt > nearest_end]
+        sort_key = lambda af: (af.sched_dt, len(af.assigned_pax), af.flight["flight_number"])
+        nearest_bucket.sort(key=sort_key)
+        future_bucket.sort(key=sort_key)
 
         batch: list[dict[str, Any]] = []
-        if not eligible or not self.free_pax:
+        if (not nearest_bucket and not future_bucket) or not self.free_pax:
             return batch
 
+        n_idx = 0
+        f_idx = 0
         for _ in range(max(1, count)):
             if not self.free_pax:
                 break
-            chosen: ActiveFlight | None = None
-            for af in eligible:
-                if af.seat_available() > 0:
-                    chosen = af
-                    break
-            if chosen is None:
+            while n_idx < len(nearest_bucket) and nearest_bucket[n_idx].seat_available() <= 0:
+                n_idx += 1
+            while f_idx < len(future_bucket) and future_bucket[f_idx].seat_available() <= 0:
+                f_idx += 1
+
+            has_nearest = n_idx < len(nearest_bucket)
+            has_future = f_idx < len(future_bucket)
+            if not has_nearest and not has_future:
                 break
+
+            if has_nearest and has_future:
+                if self.rng.random() < NEAREST_PROBABILITY:
+                    chosen = nearest_bucket[n_idx]
+                    bucket_name = "nearest"
+                else:
+                    chosen = future_bucket[f_idx]
+                    bucket_name = "future"
+            elif has_nearest:
+                chosen = nearest_bucket[n_idx]
+                bucket_name = "nearest"
+            else:
+                chosen = future_bucket[f_idx]
+                bucket_name = "future"
+
+            if bucket_name == "nearest":
+                self.nearest_picked_total += 1
+            else:
+                self.future_picked_total += 1
 
             pax_idx = self.free_pax.popleft()
             pax = self.passengers[pax_idx]
@@ -352,6 +455,7 @@ class RollingPoolManager:
                     "origin": fl["origin"],
                     "destination": fl["destination"],
                     "scheduled_departure": fl["scheduled_departure"],
+                    "bucket": bucket_name,
                     "pnr": pnr,
                     "seat": seat,
                     "sequence_number": f"{seq_num:04d}",
@@ -362,7 +466,9 @@ class RollingPoolManager:
             )
         return batch
 
-    def snapshot(self) -> dict[str, Any]:
+    def snapshot(self, now_dt: datetime | None = None) -> dict[str, Any]:
+        ref = now_dt or now_msk_naive()
+        nearest_end = ref + timedelta(hours=NEAREST_BUCKET_HOURS)
         open_flights = [
             af
             for af in self.active_flights.values()
@@ -371,6 +477,31 @@ class RollingPoolManager:
         total_seats = sum(af.target_pax for af in open_flights)
         filled_seats = sum(len(af.assigned_pax) for af in open_flights)
         avg_load = round((filled_seats / total_seats) * 100, 1) if total_seats > 0 else 0.0
+
+        upcoming = [af for af in self.active_flights.values() if af.sched_dt > ref]
+        upcoming.sort(key=lambda af: (af.sched_dt, af.flight["flight_number"]))
+        top_flights: list[dict[str, Any]] = []
+        for af in upcoming[:TOP_FLIGHTS_LIMIT]:
+            fl = af.flight
+            sched_raw = str(fl.get("scheduled_departure") or "")
+            filled = len(af.assigned_pax)
+            target = af.target_pax
+            top_flights.append(
+                {
+                    "flight_number": fl.get("flight_number"),
+                    "origin": fl.get("origin"),
+                    "destination": fl.get("destination"),
+                    "flight_date": fl.get("flight_date"),
+                    "scheduled_time": sched_raw[11:16] if len(sched_raw) >= 16 else "",
+                    "bucket": "nearest" if af.sched_dt <= nearest_end else "future",
+                    "filled": filled,
+                    "target": target,
+                    "capacity": af.capacity,
+                    "pct": round((filled / target) * 100, 1) if target > 0 else 0.0,
+                }
+            )
+
+        nearest_prob_pct = int(round(NEAREST_PROBABILITY * 100))
         return {
             "running": self.running,
             "pool_size": self.pool_size,
@@ -382,6 +513,12 @@ class RollingPoolManager:
             "checkin_open_hours": self.checkin_open_hours,
             "target_load_pct": self.target_load_pct,
             "cooldown_minutes": self.cooldown_minutes,
+            "rate_per_sec": self.rate_per_sec,
+            "actual_rate_per_sec": self.actual_rate_per_sec(),
+            "nearest_prob_pct": nearest_prob_pct,
+            "future_prob_pct": 100 - nearest_prob_pct,
+            "nearest_picked_total": self.nearest_picked_total,
+            "future_picked_total": self.future_picked_total,
             "interval_sec": self.interval_sec,
             "batch_size": self.batch_size,
             "active_flights": len(self.active_flights),
@@ -394,6 +531,8 @@ class RollingPoolManager:
             "last_tick_at": self.last_tick_at,
             "last_error": self.last_error,
             "last_response": self.last_response,
+            "recent_events": list(self.recent_events),
+            "top_flights": top_flights,
         }
 
 
@@ -420,16 +559,20 @@ async def run_rolling_tick(pool: RollingPoolManager, client: httpx.AsyncClient) 
             pool.mark_flights_pushed(chunk)
             pushed_now += len(chunk)
 
-    # 2. Заполняем ближайшие рейсы из свободного пула
+    # 2. Заполняем ближайшие и будущие рейсы (70% / 30%) из свободного пула
     batch = pool.build_next_batch(pool.batch_size, now_dt)
+    had_error = False
     if batch:
         headers = {"X-Api-Key": pool.api_key, "Content-Type": "application/json"}
 
         async def _send_one(payload: dict[str, Any]) -> None:
+            nonlocal had_error
+            wire_payload = {k: v for k, v in payload.items() if k != "bucket"}
+            sent_at = now_msk_naive().isoformat(timespec="seconds")
             try:
                 r = await client.post(
                     f"{pool.target_url}/api/v1/integrations/dcs/check-ins",
-                    json=payload,
+                    json=wire_payload,
                     headers=headers,
                 )
                 pool.sent_total += 1
@@ -439,20 +582,24 @@ async def run_rolling_tick(pool: RollingPoolManager, client: httpx.AsyncClient) 
                     pool.duplicates += 1
                 else:
                     pool.errors += 1
+                pool._record_send_event(payload, r.status_code, sent_at)
                 pool.last_response = {
                     "http_status": r.status_code,
                     "event_id": payload.get("event_id"),
                     "flight_number": payload.get("flight_number"),
                 }
             except Exception as exc:
+                had_error = True
                 pool.sent_total += 1
                 pool.errors += 1
+                pool._record_send_event(payload, 0, sent_at)
                 pool.last_error = str(exc)
 
         await asyncio.gather(*(_send_one(item) for item in batch))
 
     pool.last_tick_at = now_dt.isoformat(timespec="seconds")
-    pool.last_error = None if (pushed_now or batch or recycled >= 0) else pool.last_error
+    if not had_error:
+        pool.last_error = None
     pool.save_state(force=False)
     return {"recycled": recycled, "flights_pushed": pushed_now, "check_ins_sent": len(batch)}
 
