@@ -1,0 +1,104 @@
+package ru.skycare.notification.application;
+
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * Диспетчер уведомлений: фильтрует зарегистрированные каналы по skycare.notifications.channels,
+ * пропускает отключённые и изолирует ошибки каждого канала.
+ */
+public class NotificationDispatcher implements NotificationGateway {
+    private static final Logger log = LoggerFactory.getLogger(NotificationDispatcher.class);
+
+    private final List<NotificationChannel> channels;
+    private final Set<String> selectedNames;
+
+    public NotificationDispatcher(List<NotificationChannel> channels, String configuredChannelsCsv) {
+        this.channels = channels == null ? List.of() : List.copyOf(channels);
+        this.selectedNames = parseChannelsCsv(configuredChannelsCsv);
+    }
+
+    public List<NotificationChannelInfo> channelStatuses() {
+        return channels.stream()
+                .map(ch -> new NotificationChannelInfo(
+                        ch.name(),
+                        ch.label(),
+                        ch.description(),
+                        ch.isEnabled(),
+                        isSelected(ch)))
+                .toList();
+    }
+
+    public void dispatch(NotificationMessage message) {
+        if (message == null) {
+            return;
+        }
+        for (NotificationChannel ch : channels) {
+            if (!isSelected(ch) || !ch.isEnabled()) {
+                continue;
+            }
+            try {
+                ch.send(message);
+            } catch (Exception e) {
+                log.warn("Notification channel '{}' failed for event {}: {}",
+                        ch.name(), message.eventType(), e.getMessage());
+            }
+        }
+    }
+
+    @Override
+    public void send(String channel, String recipient, String message, String flightNumber, String caseId) {
+        String safeRecipient = recipient == null || recipient.isBlank() ? "passenger" : recipient.trim();
+        String phone = looksLikePhone(safeRecipient) ? safeRecipient : null;
+        String eventType = (caseId != null && !caseId.isBlank()) ? "service_issued" : "flight_delay";
+        String title = (caseId != null && !caseId.isBlank())
+                ? "SkyCare: оформлена услуга"
+                : "SkyCare: задержка рейса" + (flightNumber != null && !flightNumber.isBlank() ? " " + flightNumber : "");
+
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        metadata.put("legacy_channel", channel == null || channel.isBlank() ? "sms" : channel.trim());
+        if (caseId != null && !caseId.isBlank()) {
+            metadata.put("case_id", caseId);
+        }
+
+        dispatch(new NotificationMessage(
+                safeRecipient,
+                phone,
+                flightNumber,
+                null,
+                eventType,
+                title,
+                message,
+                metadata));
+    }
+
+    private boolean isSelected(NotificationChannel ch) {
+        if (ch == null || ch.name() == null) {
+            return false;
+        }
+        return selectedNames.contains(ch.name().trim().toLowerCase(Locale.ROOT));
+    }
+
+    private static Set<String> parseChannelsCsv(String csv) {
+        if (csv == null || csv.isBlank()) {
+            return Set.of();
+        }
+        return Arrays.stream(csv.split(","))
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .map(s -> s.toLowerCase(Locale.ROOT))
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+    }
+
+    private static boolean looksLikePhone(String recipient) {
+        return recipient.startsWith("+") && recipient.length() >= 7;
+    }
+}

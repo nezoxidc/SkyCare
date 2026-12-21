@@ -3,3 +3,7 @@ uvicorn>=0.32.0
 pydantic>=2.9.0
 httpx>=0.27.0
 pytest>=8.3.0
+pillow>=10.1.0
+qrcode[pil]>=8.0
+pdf417gen>=0.8.0
+aztec-code-generator>=0.12

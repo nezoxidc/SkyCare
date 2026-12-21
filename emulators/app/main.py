@@ -13,7 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from app.routers import baggage, dcs, hotels, meta, notifications, transfers
+from app.routers import baggage, barcodes, dcs, hotels, meta, notifications, transfers
 from app.store import DomainError, store
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -184,6 +184,7 @@ app.include_router(hotels.router)
 app.include_router(transfers.router)
 app.include_router(baggage.router)
 app.include_router(notifications.router)
+app.include_router(barcodes.router)
 app.include_router(meta.router)
 
 if STATIC_DIR.exists():

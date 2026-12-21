@@ -14,6 +14,7 @@ import ru.skycare.common.error.ErrorCode;
 import ru.skycare.dcs.domain.DcsClient;
 import ru.skycare.dcs.domain.DcsPassenger;
 import ru.skycare.dcs.domain.IngestRepository;
+import ru.skycare.dcs.domain.StoredCheckIn;
 
 /** Проверка подлинности посадочного талона через DCS (БД принятых регистраций + адаптер DCS) и просмотр манифеста. */
 @Service
@@ -80,5 +81,28 @@ public class DcsService {
             merged.put(p.surname() + "|" + p.pnr(), p);
         }
         return new ArrayList<>(merged.values());
+    }
+
+    /** Возвращает зарегистрированных пассажиров рейса со штрихкодом и временем регистрации (БД + in-memory DCS). */
+    public List<StoredCheckIn> checkInsForFlight(String flightNumber, LocalDate flightDate) {
+        Map<String, StoredCheckIn> merged = new LinkedHashMap<>();
+        for (DcsPassenger p : client.manifest(flightNumber, flightDate)) {
+            String key = normKey(p.surname(), p.pnr());
+            merged.put(key, new StoredCheckIn(
+                    0, "", 0, 0, p.flightNumber(), p.flightDate(), "", "",
+                    p.surname(), p.givenName(), "", "", "", p.phone(),
+                    p.pnr(), p.seat(), "Y", "", p.provider(), null, null));
+        }
+        for (StoredCheckIn c : ingest.checkInsForFlight(flightNumber, flightDate)) {
+            String key = normKey(c.surname(), c.pnr());
+            merged.put(key, c);
+        }
+        return new ArrayList<>(merged.values());
+    }
+
+    private static String normKey(String surname, String pnr) {
+        String s = surname == null ? "" : surname.trim().toUpperCase(Locale.ROOT);
+        String p = pnr == null ? "" : pnr.trim().toUpperCase(Locale.ROOT);
+        return s + "|" + p;
     }
 }

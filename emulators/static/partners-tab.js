@@ -1,4 +1,5 @@
 (() => {
+  const EMU_BASE = window.location.pathname.startsWith('/emulators-gate') ? '/emulators-gate' : '';
   const shared = window.skycareApp || {};
   const $ = shared.$ || ((id) => document.getElementById(id));
   const esc = shared.esc || ((v) => String(v ?? '')
@@ -77,7 +78,7 @@
   // =========================================================================
   async function refreshHotels() {
     try {
-      const data = await api('/api/hotels');
+      const data = await api(`${EMU_BASE}/api/hotels`);
       const hotels = Array.isArray(data.hotels) ? data.hotels : [];
       const bookings = Array.isArray(data.bookings) ? data.bookings : [];
 
@@ -180,7 +181,7 @@
   // =========================================================================
   async function refreshTransfers() {
     try {
-      const data = await api('/api/transfers');
+      const data = await api(`${EMU_BASE}/api/transfers`);
       const transfers = Array.isArray(data.transfers) ? data.transfers : [];
       const assignments = Array.isArray(data.assignments) ? data.assignments : [];
 
@@ -294,7 +295,7 @@
   // =========================================================================
   async function refreshBaggage() {
     try {
-      const data = await api('/api/baggage/cells');
+      const data = await api(`${EMU_BASE}/api/baggage/cells`);
       const cells = Array.isArray(data.cells) ? data.cells : [];
       const storedItems = Array.isArray(data.stored_items) ? data.stored_items : [];
 
@@ -418,7 +419,7 @@
 
   $('toggle-hotels-unavail')?.addEventListener('change', async (e) => {
     try {
-      await api('/api/hotels/settings', {
+      await api(`${EMU_BASE}/api/hotels/settings`, {
         method: 'PUT',
         body: JSON.stringify({ simulate_unavailable: e.target.checked }),
       });
@@ -438,7 +439,7 @@
       return;
     }
     try {
-      await api(`/api/hotels/${encodeURIComponent(hotelId)}`, {
+      await api(`${EMU_BASE}/api/hotels/${encodeURIComponent(hotelId)}`, {
         method: 'PATCH',
         body: JSON.stringify({ total_rooms: totalRooms }),
       });
@@ -460,7 +461,7 @@
       const hotelId = toggleBtn.dataset.toggleHotelActive;
       const nextActive = toggleBtn.dataset.nextActive === 'true';
       try {
-        await api(`/api/hotels/${encodeURIComponent(hotelId)}`, {
+        await api(`${EMU_BASE}/api/hotels/${encodeURIComponent(hotelId)}`, {
           method: 'PATCH',
           body: JSON.stringify({ active: nextActive }),
         });
@@ -485,7 +486,7 @@
     if (!cancelBtn) return;
     const bookingId = cancelBtn.dataset.cancelHotelBooking;
     try {
-      await api(`/api/hotels/bookings/${encodeURIComponent(bookingId)}/cancel`, { method: 'POST' });
+      await api(`${EMU_BASE}/api/hotels/bookings/${encodeURIComponent(bookingId)}/cancel`, { method: 'POST' });
       showToast(`Бронь ${bookingId} отменена`);
       await refreshLogsAndPartners();
     } catch (err) {
@@ -508,7 +509,7 @@
     if (phone) payload.contact_phone = phone;
 
     try {
-      await api('/api/hotels', {
+      await api(`${EMU_BASE}/api/hotels`, {
         method: 'POST',
         body: JSON.stringify(payload),
       });
@@ -531,7 +532,7 @@
 
   $('toggle-transfers-unavail')?.addEventListener('change', async (e) => {
     try {
-      await api('/api/transfers/settings', {
+      await api(`${EMU_BASE}/api/transfers/settings`, {
         method: 'PUT',
         body: JSON.stringify({ simulate_unavailable: e.target.checked }),
       });
@@ -551,7 +552,7 @@
       return;
     }
     try {
-      await api(`/api/transfers/${encodeURIComponent(transferId)}`, {
+      await api(`${EMU_BASE}/api/transfers/${encodeURIComponent(transferId)}`, {
         method: 'PATCH',
         body: JSON.stringify({ capacity }),
       });
@@ -582,7 +583,7 @@
     if (!select) return;
     const transferId = select.dataset.trStatus;
     try {
-      await api(`/api/transfers/${encodeURIComponent(transferId)}`, {
+      await api(`${EMU_BASE}/api/transfers/${encodeURIComponent(transferId)}`, {
         method: 'PATCH',
         body: JSON.stringify({ status: select.value }),
       });
@@ -598,7 +599,7 @@
     if (!cancelBtn) return;
     const assignmentId = cancelBtn.dataset.cancelTrAssign;
     try {
-      await api(`/api/transfers/assignments/${encodeURIComponent(assignmentId)}/cancel`, { method: 'POST' });
+      await api(`${EMU_BASE}/api/transfers/assignments/${encodeURIComponent(assignmentId)}/cancel`, { method: 'POST' });
       showToast(`Назначение ${assignmentId} отменено`);
       await refreshLogsAndPartners();
     } catch (err) {
@@ -621,7 +622,7 @@
     };
 
     try {
-      await api('/api/transfers', {
+      await api(`${EMU_BASE}/api/transfers`, {
         method: 'POST',
         body: JSON.stringify(payload),
       });
@@ -645,7 +646,7 @@
 
   $('toggle-baggage-unavail')?.addEventListener('change', async (e) => {
     try {
-      await api('/api/baggage/settings', {
+      await api(`${EMU_BASE}/api/baggage/settings`, {
         method: 'PUT',
         body: JSON.stringify({ simulate_unavailable: e.target.checked }),
       });
@@ -665,7 +666,7 @@
       return;
     }
     try {
-      await api(`/api/baggage/cells/${encodeURIComponent(cellId)}`, {
+      await api(`${EMU_BASE}/api/baggage/cells/${encodeURIComponent(cellId)}`, {
         method: 'PATCH',
         body: JSON.stringify({ max_weight_kg: maxWeight }),
       });
@@ -687,7 +688,7 @@
       const cellId = toggleBtn.dataset.toggleCellStatus;
       const nextStatus = toggleBtn.dataset.nextStatus;
       try {
-        await api(`/api/baggage/cells/${encodeURIComponent(cellId)}`, {
+        await api(`${EMU_BASE}/api/baggage/cells/${encodeURIComponent(cellId)}`, {
           method: 'PATCH',
           body: JSON.stringify({ status: nextStatus }),
         });
@@ -712,7 +713,7 @@
     if (!releaseBtn) return;
     const storageId = releaseBtn.dataset.releaseStorage;
     try {
-      await api(`/api/baggage/store/${encodeURIComponent(storageId)}/release`, { method: 'POST' });
+      await api(`${EMU_BASE}/api/baggage/store/${encodeURIComponent(storageId)}/release`, { method: 'POST' });
       showToast(`Багаж ${storageId} выдан, ячейка освобождена`);
       await refreshLogsAndPartners();
     } catch (err) {
@@ -730,7 +731,7 @@
     };
 
     try {
-      await api('/api/baggage/cells', {
+      await api(`${EMU_BASE}/api/baggage/cells`, {
         method: 'POST',
         body: JSON.stringify(payload),
       });

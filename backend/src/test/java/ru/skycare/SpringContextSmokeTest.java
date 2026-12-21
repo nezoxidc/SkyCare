@@ -174,10 +174,18 @@ class SpringContextSmokeTest {
 
     @Test
     void dcsUploadsFlightsAndOnlyAirlineStaffModifiesDelays() throws Exception {
-        String airlineToken = login("airline");
-        String adminToken = login("admin");
+        String airlineToken = login("airline", "skycare_airline");
+        String adminToken = login("admin", "skycare_admin");
         String dcsToken = login("s7dcs");
         String terminalToken = login("terminal");
+
+        // Старый пароль demo больше не работает для admin и airline -> 401 UNAUTHORIZED
+        for (String staff : new String[]{"admin", "airline"}) {
+            mvc.perform(post("/api/v1/auth/login")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"login\":\"" + staff + "\",\"password\":\"demo\"}"))
+                    .andExpect(status().isUnauthorized());
+        }
 
         // Лишние партнёрские учётные записи (hotel/driver/storage) отсутствуют -> 401 UNAUTHORIZED
         mvc.perform(post("/api/v1/auth/login")
@@ -402,9 +410,13 @@ class SpringContextSmokeTest {
     }
 
     private String login(String user) throws Exception {
+        return login(user, "demo");
+    }
+
+    private String login(String user, String password) throws Exception {
         String body = mvc.perform(post("/api/v1/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"login\":\"" + user + "\",\"password\":\"demo\"}"))
+                        .content("{\"login\":\"" + user + "\",\"password\":\"" + password + "\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.token_type", is("bearer")))
                 .andReturn().getResponse().getContentAsString();

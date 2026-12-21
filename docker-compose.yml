@@ -45,6 +45,14 @@ services:
       SKYCARE_DCS_API_KEY: ${SKYCARE_DCS_API_KEY:-skycare-dcs-demo-key}
       SKYCARE_NOTIFICATIONS_URL: http://emulators:8081
       SKYCARE_PARTNERS_URL: ${SKYCARE_PARTNERS_URL:-http://emulators:8081}
+      SKYCARE_ADMIN_PASSWORD: ${SKYCARE_ADMIN_PASSWORD:-skycare_admin}
+      SKYCARE_AIRLINE_PASSWORD: ${SKYCARE_AIRLINE_PASSWORD:-skycare_airline}
+      SKYCARE_NOTIFICATION_CHANNELS: ${SKYCARE_NOTIFICATION_CHANNELS:-sms,telegram,max,webhook}
+      SKYCARE_TELEGRAM_WEBHOOK_URL: ${SKYCARE_TELEGRAM_WEBHOOK_URL:-http://bot:8090/webhook/notify}
+      SKYCARE_TELEGRAM_BOT_TOKEN: ${SKYCARE_TELEGRAM_BOT_TOKEN:-}
+      SKYCARE_TELEGRAM_CHAT_ID: ${SKYCARE_TELEGRAM_CHAT_ID:-}
+      SKYCARE_MAX_WEBHOOK_URL: ${SKYCARE_MAX_WEBHOOK_URL:-http://bot:8090/webhook/notify}
+      SKYCARE_NOTIFICATION_WEBHOOK_URL: ${SKYCARE_NOTIFICATION_WEBHOOK_URL:-}
       SWAGGER_ENABLED: ${SWAGGER_ENABLED:-true}
       SWAGGER_USER: ${SWAGGER_USER:-swagger}
       SWAGGER_PASSWORD: ${SWAGGER_PASSWORD:-skycare-docs-dev}
@@ -67,13 +75,31 @@ services:
     environment:
       SKYCARE_BACKEND_URL: http://backend:8080
       SKYCARE_DCS_API_KEY: ${SKYCARE_DCS_API_KEY:-skycare-dcs-demo-key}
+      FRONTEND_PORT: ${FRONTEND_PORT:-8082}
       SWAGGER_ENABLED: ${SWAGGER_ENABLED:-true}
       SWAGGER_USER: ${SWAGGER_USER:-swagger}
       SWAGGER_PASSWORD: ${SWAGGER_PASSWORD:-skycare-docs-dev}
     ports:
-      - "8081:8081"
+      - "127.0.0.1:8081:8081"
     volumes:
       - skycare_dcs_data:/app/generated
+    networks:
+      - app_net
+
+  bot:
+    build:
+      context: ./bot
+      dockerfile: Dockerfile
+    container_name: skycare-bot
+    restart: unless-stopped
+    environment:
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_DEFAULT_CHAT_ID: ${TELEGRAM_DEFAULT_CHAT_ID:-}
+      MAX_BOT_TOKEN: ${MAX_BOT_TOKEN:-}
+      MAX_API_URL: ${MAX_API_URL:-}
+      SKYCARE_BACKEND_URL: http://backend:8080
+    expose:
+      - "8090"
     networks:
       - app_net
 

@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap">
-  <link rel="stylesheet" href="/static/styles.css">
+  <link rel="stylesheet" href="./static/styles.css?v=5">
 </head>
 <body>
 <div class="app-shell">
@@ -132,7 +132,7 @@
                 <input id="dcs-pax-flight" type="number" step="10" min="10" max="300" value="200" style="width:66px">
               </label>
               <button class="btn btn-navy" id="btn-dcs-gen" type="button">Сгенерировать датасет</button>
-              <a class="btn" href="/api/dcs/dataset/flights.json" download="flights.json" style="text-decoration:none">Скачать flights.json</a>
+              <a class="btn" id="link-download-flights" href="./api/dcs/dataset/flights.json" download="flights.json" style="text-decoration:none">Скачать flights.json</a>
             </div>
           </div>
 
@@ -724,8 +724,8 @@
 
 <div class="toast" id="toast"></div>
 
-<script src="/static/app.js?v=4"></script>
-<script src="/static/dcs-tab.js?v=4"></script>
-<script src="/static/partners-tab.js?v=4"></script>
+<script src="./static/app.js?v=5"></script>
+<script src="./static/dcs-tab.js?v=5"></script>
+<script src="./static/partners-tab.js?v=5"></script>
 </body>
 </html>
