@@ -11,6 +11,7 @@ import org.springframework.stereotype.Component;
 import ru.skycare.auth.domain.Role;
 import ru.skycare.auth.domain.User;
 import ru.skycare.auth.domain.UserRepository;
+import ru.skycare.common.time.MoscowTime;
 import ru.skycare.dcs.domain.DcsClient;
 import ru.skycare.dcs.domain.DcsPassenger;
 import ru.skycare.dcs.domain.DcsProvider;
@@ -65,7 +66,7 @@ public class DemoDataLoader implements CommandLineRunner {
             delayed.applyDelay(d.atTime(23, 10), DelaySource.MANUAL);
             flights.save(delayed);
 
-            flights.save(new Flight("FL-1002", "SU", "SU1500", d, "SVO", "LED", d.atTime(9, 0)));
+            flights.save(new Flight("FL-1002", "SU", "SU1500", d, "SVO", "LED", d.atTime(18, 0)));
 
             Flight night = new Flight("FL-1003", "SU", "SU2100", d, "LED", "KGD", d.atTime(22, 30));
             night.applyDelay(d.plusDays(1).atTime(5, 0), DelaySource.MANUAL);
@@ -82,7 +83,7 @@ public class DemoDataLoader implements CommandLineRunner {
 
         hotels.save(new Hotel("HT-01", "Аэро Плаза", "Шоссейная ул., 2", 1.2, "+7 812 000-00-00"));
         quotas.updateTotal("HT-01", d, 5);
-        LocalDate today = LocalDate.now();
+        LocalDate today = MoscowTime.today();
         for (int offset = -1; offset <= 30; offset++) {
             LocalDate day = today.plusDays(offset);
             if (!day.equals(d)) {

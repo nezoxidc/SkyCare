@@ -38,6 +38,12 @@ public final class Flight {
     public String destination() { return destination; }
     public LocalDateTime scheduledDeparture() { return scheduledDeparture; }
     public LocalDateTime actualDeparture() { return actualDeparture; }
+
+    /** Эффективное время вылета (МСК): фактическое при задержке, иначе плановое. */
+    public LocalDateTime effectiveDeparture() {
+        return actualDeparture != null ? actualDeparture : scheduledDeparture;
+    }
+
     public DelaySource delaySource() { return delaySource; }
     public String delayReason() { return delayReason; }
 

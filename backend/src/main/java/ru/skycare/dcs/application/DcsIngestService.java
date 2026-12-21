@@ -11,6 +11,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.skycare.common.error.AppException;
 import ru.skycare.common.error.ErrorCode;
+import ru.skycare.common.time.MoscowTime;
 import ru.skycare.dcs.domain.DcsClient;
 import ru.skycare.dcs.domain.DcsPassenger;
 import ru.skycare.dcs.domain.IngestCheckIn;
@@ -109,7 +110,7 @@ public class DcsIngestService {
         if (p == null) {
             throw new AppException(ErrorCode.BAD_REQUEST, "Отсутствуют данные пассажира");
         }
-        LocalDate today = LocalDate.now();
+        LocalDate today = MoscowTime.today();
         if (p.birthDate() == null || p.birthDate().isAfter(today) || p.birthDate().isBefore(LocalDate.of(1900, 1, 1))) {
             errs.put("passenger.birth_date", "некорректная дата рождения");
         }

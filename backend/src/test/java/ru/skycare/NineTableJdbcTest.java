@@ -91,8 +91,8 @@ class NineTableJdbcTest {
         when(rs.getString("pnr")).thenReturn("PNR001");
         when(rs.getString("seat")).thenReturn("12A");
         when(rs.getString("barcode")).thenReturn("M1IVANOV/IVAN         EPNR001DMEOVBS7 1055 342Y012A0001 00");
-        when(rs.getTimestamp("scanned_utc")).thenReturn(null);
-        when(rs.getTimestamp("sched_utc")).thenReturn(Timestamp.valueOf(LocalDateTime.of(2026, 12, 8, 12, 0)));
+        when(rs.getTimestamp("scanned_msk")).thenReturn(null);
+        when(rs.getTimestamp("sched_msk")).thenReturn(Timestamp.valueOf(LocalDateTime.of(2026, 12, 8, 12, 0)));
 
         List<String> executedSql = new ArrayList<>();
         when(jdbc.query(anyString(), any(RowMapper.class), any(Object[].class))).thenAnswer(inv -> {
@@ -129,6 +129,7 @@ class NineTableJdbcTest {
             assertFalse(sql.contains("event_id"), "SQL must not reference event_id: " + sql);
             assertFalse(sql.contains("hotel_id"), "SQL must not reference hotel_id: " + sql);
             assertFalse(sql.contains("transfer_id"), "SQL must not reference transfer_id: " + sql);
+            assertFalse(sql.contains("AT TIME ZONE 'UTC'"), "SQL must use Europe/Moscow, not UTC: " + sql);
         }
 
         // Booking lookup queries data.passes JOIN data.flights with delayed-first ordering

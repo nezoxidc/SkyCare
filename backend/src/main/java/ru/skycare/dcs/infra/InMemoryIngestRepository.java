@@ -10,6 +10,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
+import ru.skycare.common.time.MoscowTime;
 import ru.skycare.dcs.domain.DcsPassenger;
 import ru.skycare.dcs.domain.DcsProvider;
 import ru.skycare.dcs.domain.IngestCheckIn;
@@ -63,7 +64,7 @@ public class InMemoryIngestRepository implements IngestRepository {
         }
         Flight f = flightsById.get(flightId);
         long id = passSeq.getAndIncrement();
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = MoscowTime.now();
         StoredCheckIn stored = new StoredCheckIn(
                 id, c.eventId(), flightId, id,
                 norm(f.flightNumber()), f.flightDate(), norm(f.origin()), norm(f.destination()),

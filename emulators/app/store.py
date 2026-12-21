@@ -2,10 +2,10 @@ from __future__ import annotations
 
 import threading
 from collections import deque
-from datetime import datetime
 from typing import Any, Optional
 
 from app.schemas import RequestLogEntry
+from app.time_utils import now_msk_naive
 
 
 class DomainError(Exception):
@@ -42,7 +42,7 @@ class EmulatorStore:
             self._log_seq += 1
             entry = RequestLogEntry(
                 id=self._log_seq,
-                timestamp=datetime.now().replace(microsecond=0),
+                timestamp=now_msk_naive(),
                 system=system,
                 method=method,
                 path=path,

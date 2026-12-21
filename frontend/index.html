@@ -2534,7 +2534,7 @@
         </section>
 
         <div class="passenger-fap-note">
-          ФАП-82: багаж от 2 ч · отель и трансфер от 6 ч ночью (22:00–06:00) и от 8 ч днём
+          ФАП-82: багаж от 2 ч · отель и трансфер от 6 ч ночью (22:00–06:00 МСК) и от 8 ч днём
         </div>
       </div>
     `);
@@ -2617,8 +2617,8 @@
             <div style="text-align:right"><div class="bp-code">${esc(f.destination)}</div><div class="bp-city">${esc(f.dest_city)}</div></div>
           </div>
           <div class="bp-meta-grid">
-            <div class="bp-meta-item"><span>Плановый вылет</span><strong class="mono">${f.flight_date ? esc(f.flight_date) + ' · ' : ''}${esc(f.scheduled_time)}</strong></div>
-            <div class="bp-meta-item"><span>Фактический вылет</span><strong class="mono">${f.actual_time ? esc(f.actual_time) + (f.next_day ? ' (+1д)' : '') : 'По расписанию'}</strong></div>
+            <div class="bp-meta-item"><span>Плановый вылет (МСК)</span><strong class="mono">${f.flight_date ? esc(f.flight_date) + ' · ' : ''}${esc(f.scheduled_time)}</strong></div>
+            <div class="bp-meta-item"><span>Фактический вылет (МСК)</span><strong class="mono">${f.actual_time ? esc(f.actual_time) + (f.next_day ? ' (+1д)' : '') : 'По расписанию'}</strong></div>
             <div class="bp-meta-item"><span>Место / Бронь PNR</span><strong class="mono">${esc(c.passenger.seat)} · ${esc(c.passenger.pnr)}</strong></div>
             <div class="bp-meta-item"><span>Расчёт ФАП-82</span><strong>${esc(ent.dayLabel)}</strong></div>
           </div>
@@ -2881,12 +2881,15 @@
       <div class="grid-2">
         <section class="card">
           <div class="card-head">
-            <h2 class="card-title">${ICO.plane}Табло рейсов (показано ${Math.min(state.flights.length, 12)} из ${state.flights.length})</h2>
+            <div>
+              <h2 class="card-title">${ICO.plane}Табло рейсов · МСК (показано ${Math.min(state.flights.length, 12)} из ${state.flights.length})</h2>
+              <div class="muted" style="font-size:12.5px">Ближайшие 12 ч по московскому времени · вылетевшие рейсы очищаются автоматически</div>
+            </div>
             <a href="${routeHref('/admin/flights')}" data-route="/admin/flights" class="btn btn-soft btn-sm">Все рейсы →</a>
           </div>
           <div class="table-wrap">
             <table class="table">
-              <thead><tr><th>Рейс</th><th>Маршрут</th><th>План → Факт</th><th>Статус</th></tr></thead>
+              <thead><tr><th>Рейс</th><th>Маршрут</th><th>План → Факт (МСК)</th><th>Статус</th></tr></thead>
               <tbody>
                 ${state.flights.length === 0
                   ? '<tr><td colspan="4" class="muted" style="text-align:center; padding:18px">Рейсов в системе пока нет.</td></tr>'
@@ -3292,7 +3295,7 @@
       <div class="role-banner navy">
         <div>
           <h1>${isAirline ? 'Кабинет сотрудника авиакомпании' : 'Табло рейсов'}</h1>
-          <p>${isAirline ? 'Управление задержками рейсов и автоматический пересчёт прав пассажиров по ФАП-82' : 'Актуальное 12-часовое табло рейсов и статус задержек'}</p>
+          <p>${isAirline ? 'Управление задержками рейсов и автоматический пересчёт прав пассажиров по ФАП-82' : 'Актуальное 12-часовое табло рейсов (МСК) и статус задержек'}</p>
         </div>
         <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap">
           <span class="pill pill-ice">Задержано рейсов: ${delayedCount} из ${state.flights.length}</span>
@@ -3306,7 +3309,10 @@
         <!-- LEFT: 12-Hour Departure Board -->
         <section class="card">
           <div class="card-head">
-            <h2 class="card-title">${ICO.plane}Табло вылетов · ближайшие 12 ч (${state.flights.length})</h2>
+            <div>
+              <h2 class="card-title">${ICO.plane}Табло вылетов · Ближайшие 12 ч · МСК (${state.flights.length})</h2>
+              <div class="muted" style="font-size:12.5px">Вылетевшие рейсы очищаются автоматически</div>
+            </div>
             <input id="f-search" type="text" class="input" value="${esc(state.flightSearch || '')}" placeholder="Поиск рейса или города…" style="max-width:210px; padding:7px 11px; font-size:13px">
           </div>
           <div class="filter-tabs" style="align-self:flex-start">
@@ -3355,7 +3361,7 @@
             <div class="card-head">
               <div>
                 <h2 class="card-title">${isAirline ? 'Управление рейсом' : 'Сведения о рейсе'} ${esc(f.flight_number)}</h2>
-                <div class="muted" style="font-size:12.5px">${esc(f.origin_city)} → ${esc(f.dest_city)} · ${esc(f.flight_date || '')} · план ${esc(f.scheduled_time)}</div>
+                <div class="muted" style="font-size:12.5px">${esc(f.origin_city)} → ${esc(f.dest_city)} · ${esc(f.flight_date || '')} · план ${esc(f.scheduled_time)} МСК</div>
               </div>
               <span class="pill pill-ice">${isNight(f.scheduled_time) ? 'Ночной порог 6 ч' : 'Дневной порог 8 ч'}</span>
             </div>
@@ -3363,7 +3369,7 @@
             ${isAirline ? `
               <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; align-items:end">
                 <div class="field">
-                  <label for="f-time">Новое фактическое время</label>
+                  <label for="f-time">Фактический вылет (МСК)</label>
                   <input id="f-time" type="time" class="input mono" value="${esc(state.delayTimeDraft)}" style="font-size:17px; font-weight:700">
                 </div>
                 <label style="display:flex; align-items:center; gap:8px; padding-bottom:12px; font-size:13.5px; font-weight:600; cursor:pointer">
@@ -3384,7 +3390,7 @@
               <div class="stack" style="gap:10px">
                 <div class="row-card">
                   <span>Статус вылета</span>
-                  <strong class="mono">${f.delay_minutes > 0 ? `Задержка ${fmtDur(f.delay_minutes)} (факт ${esc(f.actual_time || '—')})` : 'По расписанию'}</strong>
+                  <strong class="mono">${f.delay_minutes > 0 ? `Задержка ${fmtDur(f.delay_minutes)} (факт ${esc(f.actual_time || '—')} МСК)` : 'По расписанию'}</strong>
                 </div>
                 <div class="muted" style="font-size:13px">Ввод и изменение задержки рейса доступны только сотруднику авиакомпании.</div>
               </div>
@@ -3407,7 +3413,7 @@
 
   function renderDelayImpact(f, diff, valid) {
     if (!valid) {
-      return `<div class="decision-box deny" style="padding:13px 15px">Фактическое время не может быть раньше планового (${esc(f.scheduled_time)}). Если вылет после полуночи — отметьте «+1 д».</div>`;
+      return `<div class="decision-box deny" style="padding:13px 15px">Фактическое время не может быть раньше планового (${esc(f.scheduled_time)} МСК). Если вылет после полуночи — отметьте «+1 д».</div>`;
     }
     const oldE = entitlements(f);
     const newE = entitlements({ ...f, delay_minutes: diff });
@@ -3462,7 +3468,7 @@
       <section class="card">
         <div class="table-wrap">
           <table class="table">
-            <thead><tr><th>Время</th><th>Событие</th><th>Рейс</th><th>Инициатор</th><th>Описание</th></tr></thead>
+            <thead><tr><th>Время (МСК)</th><th>Событие</th><th>Рейс</th><th>Инициатор</th><th>Описание</th></tr></thead>
             <tbody>
               ${rows.length === 0
                 ? '<tr><td colspan="5" class="muted" style="text-align:center; padding:24px">Записей по выбранному фильтру пока нет.</td></tr>'
@@ -3524,7 +3530,7 @@
           <h2 class="card-title">${ICO.shield}Пороги ФАП-82 п. 99</h2>
           <div class="table-wrap">
             <table class="table">
-              <thead><tr><th>Услуга</th><th>День (06:00–22:00)</th><th>Ночь (22:00–06:00)</th></tr></thead>
+              <thead><tr><th>Услуга</th><th>День (06:00–22:00 МСК)</th><th>Ночь (22:00–06:00 МСК)</th></tr></thead>
               <tbody>
                 <tr><td><strong>Гостиница</strong></td><td class="mono">&gt; 8 ч (480 мин)</td><td class="mono">&gt; 6 ч (360 мин)</td></tr>
                 <tr><td><strong>Трансфер до отеля</strong></td><td class="mono">&gt; 8 ч (с отелем)</td><td class="mono">&gt; 6 ч (с отелем)</td></tr>
@@ -3539,7 +3545,7 @@
           <div class="stack" style="gap:10px; font-size:13.5px">
             <div class="row-card" style="background:var(--white)">
               <span>Ночной интервал вылета</span>
-              <strong class="mono">${String(RULES.night_start_hour).padStart(2, '0')}:00 — ${String(RULES.night_end_hour).padStart(2, '0')}:00</strong>
+              <strong class="mono">${String(RULES.night_start_hour).padStart(2, '0')}:00 — ${String(RULES.night_end_hour).padStart(2, '0')}:00 МСК</strong>
             </div>
             <div class="row-card" style="background:var(--white)">
               <span>Сокращение задержки</span>

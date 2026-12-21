@@ -20,9 +20,9 @@
   const formatTime = shared.formatTime || ((v) => (v ? String(v).replace('T', ' ').slice(0, 16) : '—'));
 
   function defaultDepartureLocal() {
-    const dt = new Date(Date.now() + 60 * 60 * 1000);
+    const dt = new Date(Date.now() + (3 + 1) * 60 * 60 * 1000);
     const pad = (n) => String(n).padStart(2, '0');
-    return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}T${pad(dt.getHours())}:${pad(dt.getMinutes())}`;
+    return `${dt.getUTCFullYear()}-${pad(dt.getUTCMonth() + 1)}-${pad(dt.getUTCDate())}T${pad(dt.getUTCHours())}:${pad(dt.getUTCMinutes())}`;
   }
 
   function initTransferTimeDefault() {
@@ -610,7 +610,7 @@
   $('form-add-transfer')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const rawTime = ($('tr-dep-time').value || '').trim();
-    const depTime = rawTime.length === 16 ? `${rawTime}:00Z` : rawTime;
+    const depTime = rawTime.length === 16 ? `${rawTime}:00` : rawTime;
     const payload = {
       airport_iata: $('tr-airport').value.trim().toUpperCase(),
       direction: $('tr-direction').value,

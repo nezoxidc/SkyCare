@@ -44,7 +44,7 @@ public class CaseController {
     }
 
     @PostMapping("/api/v1/scan/booking")
-    @Operation(summary = "Вход по коду брони (PNR) и фамилии: открыть обращение и получить права", description = "Роль: passenger_terminal. Находит актуальную регистрацию пассажира по коду бронирования (PNR) и фамилии и открывает его обращение. Ошибки: 400 BAD_REQUEST, 404 PASSENGER_NOT_IN_DCS, 404 FLIGHT_NOT_FOUND.")
+    @Operation(summary = "Вход по коду брони (PNR) и фамилии: открыть обращение и получить права", description = "Роль: passenger_terminal. Находит актуальную регистрацию пассажира по коду бронирования (PNR) и фамилии и открывает его обращение. Если у обращения уже есть действующий case_token, он переиспользуется (для совместной работы веб-кабинета и Telegram-бота); при истечении срока выпускается новый. Ошибки: 400 BAD_REQUEST, 404 PASSENGER_NOT_IN_DCS, 404 FLIGHT_NOT_FOUND.")
     public CaseResponse scanByBooking(@RequestHeader(value = AUTH, required = false) String header,
                                       @Valid @RequestBody BookingScanRequest req) {
         access.require(header, Role.PASSENGER_TERMINAL);

@@ -169,7 +169,8 @@
 
   function makeTemplate(kind) {
     const tag = String(Date.now()).slice(-6);
-    const tomorrow = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+    const mskOffsetMs = 3 * 60 * 60 * 1000;
+    const tomorrow = new Date(Date.now() + mskOffsetMs + 86400000).toISOString().slice(0, 10);
     if (kind === 'ru') {
       return {
         event_id: `MANUAL-RU-${tag}`,
@@ -268,7 +269,7 @@
   $('btn-dcs-gen')?.addEventListener('click', async () => {
     const winH = Math.max(1, Math.min(24, parseInt($('dcs-win-hours')?.value || '12', 10) || 12));
     const paxPer = Math.max(10, Math.min(300, parseInt($('dcs-pax-flight')?.value || '200', 10) || 200));
-    showBanner('warn', `Генерация уникальных пассажиров (окно ${winH} ч, до ${paxPer} пасс./рейс)…`);
+    showBanner('warn', `Генерация уникальных пассажиров (окно ${winH} ч МСК, до ${paxPer} пасс./рейс)…`);
     try {
       const res = await req(`${EMU_BASE}/api/dcs/dataset/generate`, {
         checkins_window_hours: winH,

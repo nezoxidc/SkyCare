@@ -5,10 +5,10 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -16,6 +16,7 @@ import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.jdbc.core.BatchPreparedStatementSetter;
 import org.springframework.jdbc.core.JdbcTemplate;
+import ru.skycare.common.time.MoscowTime;
 import ru.skycare.flight.domain.DelaySource;
 import ru.skycare.flight.domain.Flight;
 import ru.skycare.flight.domain.FlightRepository;
@@ -70,8 +71,8 @@ public class JdbcFlightRepository implements FlightRepository {
                    f.flight_number,
                    TRIM(dep.iata_code) AS origin,
                    TRIM(arr.iata_code) AS destination,
-                   (f.scheduled_departure AT TIME ZONE 'UTC') AS scheduled_utc,
-                   (COALESCE(d.new_departure_time, f.actual_departure) AT TIME ZONE 'UTC') AS actual_utc,
+                   (f.scheduled_departure AT TIME ZONE 'Europe/Moscow') AS scheduled_msk,
+                   (COALESCE(d.new_departure_time, f.actual_departure) AT TIME ZONE 'Europe/Moscow') AS actual_msk,
                    d.reason AS delay_reason
             FROM data.flights f
             JOIN dictionaries.airlines a ON a.id = f.airline_id
@@ -87,11 +88,17 @@ public class JdbcFlightRepository implements FlightRepository {
             """;
 
     private final JdbcTemplate jdbc;
+    private final Clock clock;
     private final Map<String, Long> airlineCache = new ConcurrentHashMap<>();
     private final Map<String, Long> airportCache = new ConcurrentHashMap<>();
 
     public JdbcFlightRepository(JdbcTemplate jdbc) {
+        this(jdbc, MoscowTime.systemClock());
+    }
+
+    public JdbcFlightRepository(JdbcTemplate jdbc, Clock clock) {
         this.jdbc = jdbc;
+        this.clock = clock == null ? MoscowTime.systemClock() : clock;
     }
 
     private long ensureAirlineId(String rawCarrier) {
@@ -153,7 +160,7 @@ public class JdbcFlightRepository implements FlightRepository {
     @Override
     public Optional<Flight> findByNumberAndDate(String carrier, String flightNumber, LocalDate date) {
         List<Flight> rows = jdbc.query(
-                SELECT_BASE + " WHERE UPPER(f.flight_number) = ? AND (f.scheduled_departure AT TIME ZONE 'UTC')::date = ? ORDER BY f.id LIMIT 1",
+                SELECT_BASE + " WHERE UPPER(f.flight_number) = ? AND (f.scheduled_departure AT TIME ZONE 'Europe/Moscow')::date = ? ORDER BY f.id LIMIT 1",
                 JdbcFlightRepository::mapFlight,
                 norm(flightNumber), Date.valueOf(date));
         return rows.isEmpty() ? Optional.empty() : Optional.of(rows.get(0));
@@ -161,17 +168,20 @@ public class JdbcFlightRepository implements FlightRepository {
 
     @Override
     public List<Flight> findAll() {
+        LocalDateTime nowMsk = LocalDateTime.now(clock);
+        OffsetDateTime fromMsk = MoscowTime.toOffsetDateTime(nowMsk);
+        OffsetDateTime toMsk = MoscowTime.toOffsetDateTime(nowMsk.plusHours(12));
         return jdbc.query(
                 SELECT_BASE + """
-                        WHERE COALESCE(d.new_departure_time, f.actual_departure, f.scheduled_departure)
-                              >= CURRENT_TIMESTAMP - INTERVAL '2 hours'
-                          AND f.scheduled_departure <= CURRENT_TIMESTAMP + INTERVAL '12 hours'
+                        WHERE COALESCE(d.new_departure_time, f.actual_departure, f.scheduled_departure) > ?
+                          AND COALESCE(d.new_departure_time, f.actual_departure, f.scheduled_departure) <= ?
                         ORDER BY (COALESCE(d.new_departure_time, f.actual_departure) IS NULL),
-                                 f.scheduled_departure ASC,
+                                 COALESCE(d.new_departure_time, f.actual_departure, f.scheduled_departure) ASC,
                                  f.id ASC
                         LIMIT 500
                         """,
-                JdbcFlightRepository::mapFlight);
+                JdbcFlightRepository::mapFlight,
+                fromMsk, toMsk);
     }
 
     @Override
@@ -181,10 +191,10 @@ public class JdbcFlightRepository implements FlightRepository {
             return;
         }
         Long userId = resolveAirlineUserId();
-        OffsetDateTime newDepUtc = OffsetDateTime.of(flight.actualDeparture(), ZoneOffset.UTC);
+        OffsetDateTime newDepMsk = MoscowTime.toOffsetDateTime(flight.actualDeparture());
         jdbc.update(
                 "INSERT INTO data.delays (flight_id, delay_minutes, new_departure_time, reason, recorded_by) VALUES (?, ?, ?, ?, ?)",
-                dbId, Math.max(0, flight.delayMinutes()), newDepUtc, flight.delayReason(), userId);
+                dbId, Math.max(0, flight.delayMinutes()), newDepMsk, flight.delayReason(), userId);
     }
 
     @Override
@@ -192,7 +202,7 @@ public class JdbcFlightRepository implements FlightRepository {
         long airlineId = ensureAirlineId(flight.carrier());
         long depId = ensureAirportId(flight.origin());
         long arrId = ensureAirportId(flight.destination());
-        OffsetDateTime schedUtc = OffsetDateTime.of(flight.scheduledDeparture(), ZoneOffset.UTC);
+        OffsetDateTime schedMsk = MoscowTime.toOffsetDateTime(flight.scheduledDeparture());
 
         String sql = """
                 INSERT INTO data.flights
@@ -205,15 +215,15 @@ public class JdbcFlightRepository implements FlightRepository {
                 RETURNING id
                 """;
         Long dbId = jdbc.queryForObject(sql, Long.class,
-                airlineId, norm(flight.flightNumber()), depId, arrId, schedUtc);
+                airlineId, norm(flight.flightNumber()), depId, arrId, schedMsk);
         long id = dbId == null ? 0L : dbId;
 
         if (id > 0 && flight.actualDeparture() != null && !flight.actualDeparture().isBefore(flight.scheduledDeparture())) {
             Long userId = resolveAirlineUserId();
-            OffsetDateTime newDepUtc = OffsetDateTime.of(flight.actualDeparture(), ZoneOffset.UTC);
+            OffsetDateTime newDepMsk = MoscowTime.toOffsetDateTime(flight.actualDeparture());
             jdbc.update(
                     "INSERT INTO data.delays (flight_id, delay_minutes, new_departure_time, reason, recorded_by) VALUES (?, ?, ?, ?, ?)",
-                    id, Math.max(0, flight.delayMinutes()), newDepUtc, flight.delayReason(), userId);
+                    id, Math.max(0, flight.delayMinutes()), newDepMsk, flight.delayReason(), userId);
         }
 
         return findById("FL-" + id).orElse(flight);
@@ -243,7 +253,7 @@ public class JdbcFlightRepository implements FlightRepository {
                 ps.setString(2, norm(f.flightNumber()));
                 ps.setLong(3, ensureAirportId(f.origin()));
                 ps.setLong(4, ensureAirportId(f.destination()));
-                ps.setObject(5, OffsetDateTime.of(f.scheduledDeparture(), ZoneOffset.UTC));
+                ps.setObject(5, MoscowTime.toOffsetDateTime(f.scheduledDeparture()));
             }
 
             @Override
@@ -262,9 +272,21 @@ public class JdbcFlightRepository implements FlightRepository {
         return counts.length;
     }
 
+    @Override
+    public List<String> deleteDepartedBefore(LocalDateTime cutoff) {
+        if (cutoff == null) {
+            return List.of();
+        }
+        OffsetDateTime cutoffMsk = MoscowTime.toOffsetDateTime(cutoff);
+        return jdbc.query(
+                "DELETE FROM data.flights WHERE COALESCE(actual_departure, scheduled_departure) <= ? RETURNING id",
+                (rs, n) -> "FL-" + rs.getLong("id"),
+                cutoffMsk);
+    }
+
     private static Flight mapFlight(ResultSet rs, int rowNum) throws SQLException {
         long dbId = rs.getLong("id");
-        Timestamp schedTs = rs.getTimestamp("scheduled_utc");
+        Timestamp schedTs = rs.getTimestamp("scheduled_msk");
         LocalDateTime sched = schedTs.toLocalDateTime();
         Flight fl = new Flight(
                 "FL-" + dbId,
@@ -274,7 +296,7 @@ public class JdbcFlightRepository implements FlightRepository {
                 rs.getString("origin"),
                 rs.getString("destination"),
                 sched);
-        Timestamp actTs = rs.getTimestamp("actual_utc");
+        Timestamp actTs = rs.getTimestamp("actual_msk");
         if (actTs != null) {
             LocalDateTime actual = actTs.toLocalDateTime();
             if (!actual.isBefore(sched)) {

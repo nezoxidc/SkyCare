@@ -1,18 +1,31 @@
 package ru.skycare.flight.infra;
 
+import java.time.Clock;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicLong;
+import ru.skycare.common.time.MoscowTime;
 import ru.skycare.flight.domain.Flight;
 import ru.skycare.flight.domain.FlightRepository;
 
 public class InMemoryFlightRepository implements FlightRepository {
+    private final Clock clock;
     private final Map<String, Flight> byId = new LinkedHashMap<>();
     private final AtomicLong seq = new AtomicLong(2000);
+
+    public InMemoryFlightRepository() {
+        this(MoscowTime.systemClock());
+    }
+
+    public InMemoryFlightRepository(Clock clock) {
+        this.clock = clock == null ? MoscowTime.systemClock() : clock;
+    }
 
     @Override
     public synchronized Optional<Flight> findById(String id) {
@@ -30,7 +43,14 @@ public class InMemoryFlightRepository implements FlightRepository {
 
     @Override
     public synchronized List<Flight> findAll() {
-        return new ArrayList<>(byId.values());
+        LocalDateTime now = LocalDateTime.now(clock);
+        LocalDateTime horizon = now.plusHours(12);
+        return byId.values().stream()
+                .filter(f -> {
+                    LocalDateTime dep = f.effectiveDeparture();
+                    return dep != null && dep.isAfter(now) && !dep.isAfter(horizon);
+                })
+                .toList();
     }
 
     @Override
@@ -46,7 +66,7 @@ public class InMemoryFlightRepository implements FlightRepository {
         Flight saved = new Flight(id, flight.carrier(), flight.flightNumber(), flight.flightDate(),
                 flight.origin(), flight.destination(), flight.scheduledDeparture());
         if (flight.actualDeparture() != null) {
-            saved.applyDelay(flight.actualDeparture(), flight.delaySource());
+            saved.applyDelay(flight.actualDeparture(), flight.delaySource(), flight.delayReason());
         }
         byId.put(id, saved);
         return saved;
@@ -60,5 +80,23 @@ public class InMemoryFlightRepository implements FlightRepository {
             count++;
         }
         return count;
+    }
+
+    @Override
+    public synchronized List<String> deleteDepartedBefore(LocalDateTime cutoff) {
+        if (cutoff == null) {
+            return List.of();
+        }
+        List<String> removed = new ArrayList<>();
+        Iterator<Map.Entry<String, Flight>> it = byId.entrySet().iterator();
+        while (it.hasNext()) {
+            Map.Entry<String, Flight> entry = it.next();
+            LocalDateTime dep = entry.getValue().effectiveDeparture();
+            if (dep != null && !dep.isAfter(cutoff)) {
+                removed.add(entry.getKey());
+                it.remove();
+            }
+        }
+        return removed;
     }
 }

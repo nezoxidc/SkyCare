@@ -13,6 +13,7 @@ import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 import org.springframework.jdbc.core.JdbcTemplate;
+import ru.skycare.common.time.MoscowTime;
 import ru.skycare.dcs.domain.DcsPassenger;
 import ru.skycare.dcs.domain.DcsProvider;
 import ru.skycare.dcs.domain.IngestCheckIn;
@@ -38,7 +39,7 @@ public class JdbcIngestRepository implements IngestRepository {
     @Override
     public Optional<Long> findFlightId(String flightNumber, LocalDate flightDate) {
         List<Long> ids = jdbc.query(
-                "SELECT id FROM data.flights WHERE UPPER(flight_number) = ? AND (scheduled_departure AT TIME ZONE 'UTC')::date = ? ORDER BY id LIMIT 1",
+                "SELECT id FROM data.flights WHERE UPPER(flight_number) = ? AND (scheduled_departure AT TIME ZONE 'Europe/Moscow')::date = ? ORDER BY id LIMIT 1",
                 (rs, rowNum) -> rs.getLong("id"),
                 norm(flightNumber), Date.valueOf(flightDate));
         return ids.isEmpty() ? Optional.empty() : Optional.of(ids.get(0));
@@ -83,7 +84,7 @@ public class JdbcIngestRepository implements IngestRepository {
             eventIdToPassId.put(eventId, passId);
             passIdToEventId.put(passId, eventId);
         }
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = MoscowTime.now();
         lastIngestedAt.set(now);
         return findStoredById(passId, c, now);
     }
@@ -93,7 +94,7 @@ public class JdbcIngestRepository implements IngestRepository {
                                                          String surname, String pnr) {
         String sql = """
                 SELECT f.flight_number,
-                       (f.scheduled_departure AT TIME ZONE 'UTC')::date AS flight_date,
+                       (f.scheduled_departure AT TIME ZONE 'Europe/Moscow')::date AS flight_date,
                        SPLIT_PART(p.full_name, ' ', 1) AS surname,
                        LTRIM(SUBSTRING(p.full_name FROM LENGTH(SPLIT_PART(p.full_name, ' ', 1)) + 1)) AS given_name,
                        p.pnr,
@@ -102,7 +103,7 @@ public class JdbcIngestRepository implements IngestRepository {
                 FROM data.passes p
                 JOIN data.flights f ON f.id = p.flight_id
                 WHERE UPPER(f.flight_number) = ?
-                  AND (f.scheduled_departure AT TIME ZONE 'UTC')::date = ?
+                  AND (f.scheduled_departure AT TIME ZONE 'Europe/Moscow')::date = ?
                   AND UPPER(SPLIT_PART(p.full_name, ' ', 1)) = ?
                   AND UPPER(p.pnr) = ?
                 LIMIT 1
@@ -122,7 +123,7 @@ public class JdbcIngestRepository implements IngestRepository {
         String lastName = norm(normalizedLastName);
         String sql = """
                 SELECT f.flight_number,
-                       (f.scheduled_departure AT TIME ZONE 'UTC')::date AS flight_date,
+                       (f.scheduled_departure AT TIME ZONE 'Europe/Moscow')::date AS flight_date,
                        SPLIT_PART(p.full_name, ' ', 1) AS surname,
                        LTRIM(SUBSTRING(p.full_name FROM LENGTH(SPLIT_PART(p.full_name, ' ', 1)) + 1)) AS given_name,
                        p.pnr,
@@ -148,7 +149,7 @@ public class JdbcIngestRepository implements IngestRepository {
     public List<DcsPassenger> manifestForFlight(String flightNumber, LocalDate flightDate) {
         String sql = """
                 SELECT f.flight_number,
-                       (f.scheduled_departure AT TIME ZONE 'UTC')::date AS flight_date,
+                       (f.scheduled_departure AT TIME ZONE 'Europe/Moscow')::date AS flight_date,
                        SPLIT_PART(p.full_name, ' ', 1) AS surname,
                        LTRIM(SUBSTRING(p.full_name FROM LENGTH(SPLIT_PART(p.full_name, ' ', 1)) + 1)) AS given_name,
                        p.pnr,
@@ -157,7 +158,7 @@ public class JdbcIngestRepository implements IngestRepository {
                 FROM data.passes p
                 JOIN data.flights f ON f.id = p.flight_id
                 WHERE UPPER(f.flight_number) = ?
-                  AND (f.scheduled_departure AT TIME ZONE 'UTC')::date = ?
+                  AND (f.scheduled_departure AT TIME ZONE 'Europe/Moscow')::date = ?
                 ORDER BY p.seat_number NULLS LAST, p.id
                 LIMIT 500
                 """;
@@ -170,7 +171,7 @@ public class JdbcIngestRepository implements IngestRepository {
                 SELECT p.id,
                        p.flight_id,
                        f.flight_number,
-                       (f.scheduled_departure AT TIME ZONE 'UTC')::date AS flight_date,
+                       (f.scheduled_departure AT TIME ZONE 'Europe/Moscow')::date AS flight_date,
                        TRIM(dep.iata_code) AS origin,
                        TRIM(arr.iata_code) AS destination,
                        SPLIT_PART(p.full_name, ' ', 1) AS surname,
@@ -179,14 +180,14 @@ public class JdbcIngestRepository implements IngestRepository {
                        p.pnr,
                        COALESCE(p.seat_number, '') AS seat,
                        COALESCE(p.barcode, '') AS barcode,
-                       (p.scanned_at AT TIME ZONE 'UTC') AS scanned_utc,
-                       (f.scheduled_departure AT TIME ZONE 'UTC') AS sched_utc
+                       (p.scanned_at AT TIME ZONE 'Europe/Moscow') AS scanned_msk,
+                       (f.scheduled_departure AT TIME ZONE 'Europe/Moscow') AS sched_msk
                 FROM data.passes p
                 JOIN data.flights f ON f.id = p.flight_id
                 JOIN dictionaries.airports dep ON dep.id = f.departure_airport_id
                 JOIN dictionaries.airports arr ON arr.id = f.arrival_airport_id
                 WHERE UPPER(f.flight_number) = ?
-                  AND (f.scheduled_departure AT TIME ZONE 'UTC')::date = ?
+                  AND (f.scheduled_departure AT TIME ZONE 'Europe/Moscow')::date = ?
                 ORDER BY p.seat_number ASC NULLS LAST, p.id ASC
                 LIMIT 500
                 """;
@@ -199,7 +200,7 @@ public class JdbcIngestRepository implements IngestRepository {
                 SELECT p.id,
                        p.flight_id,
                        f.flight_number,
-                       (f.scheduled_departure AT TIME ZONE 'UTC')::date AS flight_date,
+                       (f.scheduled_departure AT TIME ZONE 'Europe/Moscow')::date AS flight_date,
                        TRIM(dep.iata_code) AS origin,
                        TRIM(arr.iata_code) AS destination,
                        SPLIT_PART(p.full_name, ' ', 1) AS surname,
@@ -208,8 +209,8 @@ public class JdbcIngestRepository implements IngestRepository {
                        p.pnr,
                        COALESCE(p.seat_number, '') AS seat,
                        COALESCE(p.barcode, '') AS barcode,
-                       (p.scanned_at AT TIME ZONE 'UTC') AS scanned_utc,
-                       (f.scheduled_departure AT TIME ZONE 'UTC') AS sched_utc
+                       (p.scanned_at AT TIME ZONE 'Europe/Moscow') AS scanned_msk,
+                       (f.scheduled_departure AT TIME ZONE 'Europe/Moscow') AS sched_msk
                 FROM data.passes p
                 JOIN data.flights f ON f.id = p.flight_id
                 JOIN dictionaries.airports dep ON dep.id = f.departure_airport_id
@@ -226,7 +227,8 @@ public class JdbcIngestRepository implements IngestRepository {
                 "SELECT COUNT(DISTINCT (UPPER(pnr), UPPER(full_name))) FROM data.passes", Long.class);
         Long fl = jdbc.queryForObject("SELECT COUNT(*) FROM data.flights", Long.class);
         Long passes = jdbc.queryForObject("SELECT COUNT(*) FROM data.passes", Long.class);
-        Timestamp lastScanned = jdbc.queryForObject("SELECT MAX(scanned_at) FROM data.passes", Timestamp.class);
+        Timestamp lastScanned = jdbc.queryForObject(
+                "SELECT MAX(scanned_at) AT TIME ZONE 'Europe/Moscow' FROM data.passes", Timestamp.class);
         LocalDateTime lastAt = lastIngestedAt.get();
         if (lastScanned != null) {
             LocalDateTime scannedLdt = lastScanned.toLocalDateTime();
@@ -248,7 +250,7 @@ public class JdbcIngestRepository implements IngestRepository {
                 SELECT p.id,
                        p.flight_id,
                        f.flight_number,
-                       (f.scheduled_departure AT TIME ZONE 'UTC')::date AS flight_date,
+                       (f.scheduled_departure AT TIME ZONE 'Europe/Moscow')::date AS flight_date,
                        TRIM(dep.iata_code) AS origin,
                        TRIM(arr.iata_code) AS destination,
                        SPLIT_PART(p.full_name, ' ', 1) AS surname,
@@ -257,8 +259,8 @@ public class JdbcIngestRepository implements IngestRepository {
                        p.pnr,
                        COALESCE(p.seat_number, '') AS seat,
                        COALESCE(p.barcode, '') AS barcode,
-                       (p.scanned_at AT TIME ZONE 'UTC') AS scanned_utc,
-                       (f.scheduled_departure AT TIME ZONE 'UTC') AS sched_utc
+                       (p.scanned_at AT TIME ZONE 'Europe/Moscow') AS scanned_msk,
+                       (f.scheduled_departure AT TIME ZONE 'Europe/Moscow') AS sched_msk
                 FROM data.passes p
                 JOIN data.flights f ON f.id = p.flight_id
                 JOIN dictionaries.airports dep ON dep.id = f.departure_airport_id
@@ -288,11 +290,11 @@ public class JdbcIngestRepository implements IngestRepository {
         String eventId = (source != null && source.eventId() != null && !source.eventId().isBlank())
                 ? source.eventId().trim()
                 : passIdToEventId.getOrDefault(passId, "PASS-" + passId);
-        Timestamp scannedTs = rs.getTimestamp("scanned_utc");
-        Timestamp schedTs = rs.getTimestamp("sched_utc");
+        Timestamp scannedTs = rs.getTimestamp("scanned_msk");
+        Timestamp schedTs = rs.getTimestamp("sched_msk");
         LocalDateTime fallbackTs = scannedTs != null
                 ? scannedTs.toLocalDateTime()
-                : (schedTs != null ? schedTs.toLocalDateTime() : LocalDateTime.now());
+                : (schedTs != null ? schedTs.toLocalDateTime() : MoscowTime.now());
         LocalDateTime checkedInAt = (source != null && source.checkedInAt() != null)
                 ? source.checkedInAt()
                 : (receivedAt != null ? receivedAt : fallbackTs);
