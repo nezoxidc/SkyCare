@@ -19,6 +19,7 @@ import ru.skycare.dcs.domain.IngestPassenger;
 import ru.skycare.dcs.domain.IngestRepository;
 import ru.skycare.dcs.domain.IngestStats;
 import ru.skycare.dcs.domain.StoredCheckIn;
+import ru.skycare.dcs.domain.StoredCheckInPage;
 
 /**
  * Приём и валидация входящего потока регистраций пассажиров (посадочных талонов) от поставщиков DCS.
@@ -96,8 +97,15 @@ public class DcsIngestService {
     }
 
     public List<StoredCheckIn> latestCheckIns(int limit) {
-        int safeLimit = Math.max(1, Math.min(limit, 200));
+        int safeLimit = Math.max(1, Math.min(limit, 500));
         return repo.latestCheckIns(safeLimit);
+    }
+
+    public StoredCheckInPage searchCheckIns(String q, int offset, int limit) {
+        int safeOffset = Math.max(0, offset);
+        int safeLimit = Math.max(1, Math.min(limit, 500));
+        String trimmed = (q == null || q.isBlank()) ? null : q.trim();
+        return repo.searchCheckIns(trimmed, safeOffset, safeLimit);
     }
 
     public IngestStats stats() {

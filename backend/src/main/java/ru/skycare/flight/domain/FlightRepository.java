@@ -12,6 +12,22 @@ public interface FlightRepository {
 
     List<Flight> findAll();
 
+    /**
+     * Календарь предстоящих рейсов по датам МСК в окне (nowMsk, nowMsk + days], отсортированный по date ASC.
+     */
+    default List<FlightCalendarDay> calendar(int days) {
+        return List.of();
+    }
+
+    /**
+     * Поиск и пагинация по всем предстоящим рейсам (без 48-часового ограничения), сначала задержанные,
+     * затем по возрастанию эффективного времени вылета.
+     */
+    default FlightPage search(FlightSearchQuery query) {
+        List<Flight> all = findAll();
+        return new FlightPage(all, all.size(), false);
+    }
+
     void save(Flight flight);
 
     /** Создать или обновить рейс по (flightNumber, scheduledDeparture), вернуть сохранённый экземпляр с присвоенным id. */

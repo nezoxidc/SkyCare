@@ -18,6 +18,7 @@ import ru.skycare.dcs.domain.IngestPassenger;
 import ru.skycare.dcs.domain.IngestRepository;
 import ru.skycare.dcs.domain.IngestStats;
 import ru.skycare.dcs.domain.StoredCheckIn;
+import ru.skycare.dcs.domain.StoredCheckInPage;
 import ru.skycare.flight.domain.Flight;
 import ru.skycare.flight.domain.FlightRepository;
 import ru.skycare.flight.domain.FlightStatus;
@@ -145,6 +146,24 @@ public class InMemoryIngestRepository implements IngestRepository {
     }
 
     @Override
+    public StoredCheckInPage searchCheckIns(String query, int offset, int limit) {
+        int safeOffset = Math.max(0, offset);
+        int safeLimit = Math.max(1, Math.min(limit, 500));
+        String needle = (query == null || query.isBlank()) ? null : query.trim().toUpperCase(Locale.ROOT);
+        List<StoredCheckIn> matching = checkInsById.values().stream()
+                .filter(c -> needle == null || matchesSearchQuery(c, needle))
+                .sorted(Comparator.comparingLong(StoredCheckIn::id).reversed())
+                .toList();
+        long total = matching.size();
+        if (safeOffset >= matching.size()) {
+            return new StoredCheckInPage(List.of(), total, false);
+        }
+        int end = Math.min(matching.size(), safeOffset + safeLimit);
+        List<StoredCheckIn> items = List.copyOf(matching.subList(safeOffset, end));
+        return new StoredCheckInPage(items, total, end < total);
+    }
+
+    @Override
     public IngestStats stats(long duplicatesRejected) {
         LocalDateTime last = checkInsById.values().stream()
                 .map(StoredCheckIn::receivedAt)
@@ -163,6 +182,22 @@ public class InMemoryIngestRepository implements IngestRepository {
 
     private static String norm(String s) {
         return s == null ? "" : s.trim().toUpperCase(Locale.ROOT);
+    }
+
+    private static boolean matchesSearchQuery(StoredCheckIn c, String needle) {
+        String fullName = (c.givenName() == null || c.givenName().isBlank())
+                ? norm(c.surname())
+                : (norm(c.surname()) + " " + norm(c.givenName())).trim();
+        return containsUpper(c.pnr(), needle)
+                || fullName.contains(needle)
+                || containsUpper(c.phone(), needle)
+                || containsUpper(c.flightNumber(), needle)
+                || containsUpper(c.seat(), needle)
+                || (c.flightDate() != null && c.flightDate().toString().contains(needle));
+    }
+
+    private static boolean containsUpper(String value, String needle) {
+        return value != null && value.toUpperCase(Locale.ROOT).contains(needle);
     }
 
     private static boolean matchesSurname(StoredCheckIn c, String normalizedLastName) {

@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap">
-  <link rel="stylesheet" href="./static/styles.css?v=6">
+  <link rel="stylesheet" href="./static/styles.css?v=8">
 </head>
 <body>
 <div class="app-shell">
@@ -80,7 +80,7 @@
       <div class="topbar dcs-topbar">
         <div>
           <h1 class="page-title">Поток DCS (S7)</h1>
-          <p class="page-desc" id="dcs-subtitle">Скользящий пул 30 000 уникальных пассажиров · окно 48 ч (МСК)</p>
+          <p class="page-desc" id="dcs-subtitle">Скользящий пул 42 500 уникальных пассажиров · расписание 90 дн (МСК)</p>
         </div>
         <div class="topbar-actions dcs-topbar-actions">
           <span class="dcs-status-pill is-idle" id="dcs-stream-badge">
@@ -93,7 +93,7 @@
 
       <div class="dcs-alert" id="dcs-error-line" role="alert" hidden></div>
 
-      <!-- 4 CRISP KPI CARDS -->
+      <!-- 2 CRISP KPI CARDS -->
       <div class="dcs-kpi-grid">
         <div class="dcs-kpi-card">
           <div class="dcs-kpi-label">Рейсов в окне</div>
@@ -102,23 +102,9 @@
         </div>
 
         <div class="dcs-kpi-card">
-          <div class="dcs-kpi-label">Занято в пуле</div>
-          <div class="dcs-kpi-value" id="dcs-kpi-pool">0 <span class="dcs-kpi-denom">/ 30 000</span></div>
-          <div class="dcs-kpi-progress" aria-hidden="true">
-            <div class="dcs-kpi-progress-fill" id="dcs-kpi-pool-bar" style="width:0%"></div>
-          </div>
-        </div>
-
-        <div class="dcs-kpi-card">
           <div class="dcs-kpi-label">Скорость</div>
           <div class="dcs-kpi-value"><span id="dcs-kpi-rate">0.0</span> <span class="dcs-kpi-unit">рег/с</span></div>
-          <div class="dcs-kpi-sub" id="dcs-kpi-rate-target">цель: 5.0 рег/с</div>
-        </div>
-
-        <div class="dcs-kpi-card">
-          <div class="dcs-kpi-label">Переиспользовано</div>
-          <div class="dcs-kpi-value" id="dcs-kpi-recycled">0</div>
-          <div class="dcs-kpi-sub" id="dcs-kpi-free">свободно: 30 000</div>
+          <div class="dcs-kpi-sub" id="dcs-kpi-rate-target">настройка: 5.0 рег/с</div>
         </div>
       </div>
 
@@ -127,7 +113,7 @@
         <div class="dcs-controls-grid">
           <div class="dcs-control-block">
             <div class="dcs-control-head">
-              <label class="dcs-control-label" for="dcs-rate-input">Частота, рег/с</label>
+              <label class="dcs-control-label" for="dcs-rate-input">Частота потока, рег/с</label>
               <div class="dcs-rate-presets" role="group" aria-label="Пресеты частоты">
                 <button class="dcs-preset-chip" type="button" data-rate="1">1 рег/с</button>
                 <button class="dcs-preset-chip active" type="button" data-rate="5">5 рег/с</button>
@@ -144,22 +130,16 @@
 
           <div class="dcs-control-block">
             <div class="dcs-control-head">
-              <span class="dcs-control-label">Распределение посадки</span>
-              <span class="dcs-dist-fact" id="dcs-dist-fact">факт: — / —</span>
+              <label class="dcs-control-label" for="dcs-burst-count">Быстрое добавление (вне потока)</label>
+              <div class="dcs-rate-presets" role="group" aria-label="Пресеты количества">
+                <button class="dcs-preset-chip dcs-burst-chip" type="button" data-burst="100">100</button>
+                <button class="dcs-preset-chip dcs-burst-chip active" type="button" data-burst="500">500</button>
+                <button class="dcs-preset-chip dcs-burst-chip" type="button" data-burst="1000">1000</button>
+              </div>
             </div>
-            <div class="dcs-dist-bar" role="img" aria-label="70% ближайшие рейсы, 30% будущие рейсы">
-              <div class="dcs-dist-seg dcs-dist-near" id="dcs-dist-near-seg" style="width:70%"></div>
-              <div class="dcs-dist-seg dcs-dist-future" id="dcs-dist-future-seg" style="width:30%"></div>
-            </div>
-            <div class="dcs-dist-legend">
-              <span class="dcs-legend-item">
-                <span class="dcs-legend-dot is-near" aria-hidden="true"></span>
-                <span id="dcs-dist-near-label">70% ближайшие (≤ 12 ч)</span>
-              </span>
-              <span class="dcs-legend-item">
-                <span class="dcs-legend-dot is-future" aria-hidden="true"></span>
-                <span id="dcs-dist-future-label">30% будущие (12–48 ч)</span>
-              </span>
+            <div class="dcs-burst-row">
+              <input class="dcs-burst-input mono" id="dcs-burst-count" type="number" min="1" max="5000" step="50" value="500" aria-label="Количество пассажиров для добавления">
+              <button class="btn btn-navy dcs-burst-btn" id="btn-dcs-burst" type="button">Добавить сейчас</button>
             </div>
           </div>
         </div>
@@ -668,7 +648,7 @@
 <div class="toast" id="toast"></div>
 
 <script src="./static/app.js?v=5"></script>
-<script src="./static/dcs-tab.js?v=7"></script>
+<script src="./static/dcs-tab.js?v=9"></script>
 <script src="./static/partners-tab.js?v=5"></script>
 </body>
 </html>

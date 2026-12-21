@@ -6,6 +6,7 @@ import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -21,6 +22,7 @@ import ru.skycare.dcs.domain.IngestPassenger;
 import ru.skycare.dcs.domain.IngestRepository;
 import ru.skycare.dcs.domain.IngestStats;
 import ru.skycare.dcs.domain.StoredCheckIn;
+import ru.skycare.dcs.domain.StoredCheckInPage;
 
 /**
  * Реализация хранилища DCS-данных поверх 9-табличной схемы PostgreSQL (data.passes, data.flights).
@@ -222,6 +224,71 @@ public class JdbcIngestRepository implements IngestRepository {
     }
 
     @Override
+    public StoredCheckInPage searchCheckIns(String query, int offset, int limit) {
+        int safeOffset = Math.max(0, offset);
+        int safeLimit = Math.max(1, Math.min(limit, 500));
+        boolean hasQuery = query != null && !query.isBlank();
+        String where = "";
+        List<Object> params = new ArrayList<>();
+        if (hasQuery) {
+            String pattern = "%" + escapeLike(norm(query)) + "%";
+            where = """
+                     WHERE (
+                           UPPER(COALESCE(p.pnr, '')) LIKE ? ESCAPE '\\'
+                        OR UPPER(COALESCE(p.full_name, '')) LIKE ? ESCAPE '\\'
+                        OR UPPER(COALESCE(p.phone, '')) LIKE ? ESCAPE '\\'
+                        OR UPPER(COALESCE(f.flight_number, '')) LIKE ? ESCAPE '\\'
+                        OR UPPER(COALESCE(p.seat_number, '')) LIKE ? ESCAPE '\\'
+                        OR (f.scheduled_departure AT TIME ZONE 'Europe/Moscow')::date::text LIKE ? ESCAPE '\\'
+                     )
+                    """;
+            for (int i = 0; i < 6; i++) {
+                params.add(pattern);
+            }
+        }
+
+        String countSql = "SELECT COUNT(*) FROM data.passes p JOIN data.flights f ON f.id = p.flight_id" + where;
+        Long totalObj = params.isEmpty()
+                ? jdbc.queryForObject(countSql, Long.class)
+                : jdbc.queryForObject(countSql, Long.class, params.toArray());
+        long total = totalObj == null ? 0L : totalObj;
+        if (total == 0L || safeOffset >= total) {
+            return new StoredCheckInPage(List.of(), total, false);
+        }
+
+        List<Object> dataParams = new ArrayList<>(params.size() + 2);
+        dataParams.addAll(params);
+        dataParams.add(safeLimit);
+        dataParams.add(safeOffset);
+
+        String dataSql = """
+                SELECT p.id,
+                       p.flight_id,
+                       f.flight_number,
+                       (f.scheduled_departure AT TIME ZONE 'Europe/Moscow')::date AS flight_date,
+                       TRIM(dep.iata_code) AS origin,
+                       TRIM(arr.iata_code) AS destination,
+                       SPLIT_PART(p.full_name, ' ', 1) AS surname,
+                       LTRIM(SUBSTRING(p.full_name FROM LENGTH(SPLIT_PART(p.full_name, ' ', 1)) + 1)) AS given_name,
+                       p.phone,
+                       p.pnr,
+                       COALESCE(p.seat_number, '') AS seat,
+                       COALESCE(p.barcode, '') AS barcode,
+                       (p.scanned_at AT TIME ZONE 'Europe/Moscow') AS scanned_msk,
+                       (f.scheduled_departure AT TIME ZONE 'Europe/Moscow') AS sched_msk
+                FROM data.passes p
+                JOIN data.flights f ON f.id = p.flight_id
+                JOIN dictionaries.airports dep ON dep.id = f.departure_airport_id
+                JOIN dictionaries.airports arr ON arr.id = f.arrival_airport_id
+                """ + where + """
+                ORDER BY p.id DESC
+                LIMIT ? OFFSET ?
+                """;
+        List<StoredCheckIn> items = jdbc.query(dataSql, (rs, n) -> mapStoredCheckIn(rs, null, null), dataParams.toArray());
+        return new StoredCheckInPage(items, total, (long) safeOffset + items.size() < total);
+    }
+
+    @Override
     public IngestStats stats(long duplicatesRejected) {
         Long uniquePax = jdbc.queryForObject(
                 "SELECT COUNT(DISTINCT (UPPER(pnr), UPPER(full_name))) FROM data.passes", Long.class);
@@ -333,5 +400,9 @@ public class JdbcIngestRepository implements IngestRepository {
 
     private static String norm(String s) {
         return s == null ? "" : s.trim().toUpperCase(Locale.ROOT);
+    }
+
+    private static String escapeLike(String s) {
+        return s.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
     }
 }

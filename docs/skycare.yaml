@@ -449,20 +449,74 @@ paths:
   # ==========================================================================
   # Авиакомпания (рейсы, задержки, отчёты, журнал)
   # ==========================================================================
+  /api/v1/flights/calendar:
+    get:
+      tags: [Авиакомпания]
+      operationId: getFlightsCalendar
+      summary: Календарь предстоящих рейсов по датам (до 90–120 дней, МСК)
+      description: |-
+        Роли: `airline_staff`, `admin` (просмотр).
+        Возвращает агрегацию предстоящих рейсов в окне `(now_msk, now_msk + days]` по дате эффективного вылета в московском времени `(COALESCE(actual_departure, scheduled_departure) AT TIME ZONE 'Europe/Moscow')::date`, отсортированную по `date ASC`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: days
+          in: query
+          description: Горизонт календаря в днях (по умолчанию `90`, диапазон `1..120`)
+          schema:
+            type: integer
+            default: 90
+            minimum: 1
+            maximum: 120
+      responses:
+        '200':
+          description: Сводка по датам с количеством рейсов и задержек
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/FlightCalendarDayResponse'
+        '401':
+          description: Требуется авторизация (`UNAUTHORIZED`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Недостаточно прав (`FORBIDDEN`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
   /api/v1/flights:
     get:
       tags: [Авиакомпания]
       operationId: listFlights
-      summary: Табло ближайших рейсов (окно до 2 дней / 48 часов, МСК)
+      summary: Список и постраничный поиск предстоящих рейсов (МСК)
       description: |-
         Роли: `airline_staff`, `admin` (просмотр).
-        Возвращает только предстоящие рейсы в окне `(now_msk, now_msk + 48 ч]` (настраивается через `SKYCARE_FLIGHTS_WINDOW_HOURS`, по умолчанию `48` часов = 2 дня) по московскому времени (`Europe/Moscow`, МСК) с учётом эффективного времени вылета `COALESCE(actual_departure, scheduled_departure)`: задержанный рейс с прошедшим плановым вылетом, но будущим фактическим вылетом остаётся на табло и не удаляется. Вылетевшие рейсы скрываются сразу и автоматически очищаются фоновой задачей. Сначала идут задержанные рейсы, затем по возрастанию времени вылета.
+        - **Без параметров `date`, `from_date`, `to_date`, `q`, `page`, `size`**: возвращает предстоящие рейсы в ближайшем 48-часовом окне `(now_msk, now_msk + 48 ч]` (настраивается через `SKYCARE_FLIGHTS_WINDOW_HOURS`).
+        - **При передаче любого из `date`, `from_date`, `to_date`, `q`, `page`, `size`**: выполняет прямой поиск по всем предстоящим рейсам (`COALESCE(actual_departure, scheduled_departure) > now_msk`, без 48-часового ограничения) с пагинацией (`LIMIT`/`OFFSET`), сортировкой (задержанные сверху, затем по эффективному вылету ASC) и точными заголовками `X-Total-Count` и `X-Has-More`.
       security:
         - bearerAuth: []
       parameters:
         - name: date
           in: query
-          description: Фильтр по дате вылета (`ГГГГ-ММ-ДД`)
+          description: Фильтр по дате эффективного вылета МСК (`ГГГГ-ММ-ДД`, снимает 48-часовое ограничение)
+          schema:
+            type: string
+            format: date
+        - name: from_date
+          in: query
+          description: Начальная дата диапазона вылета МСК включительно (`ГГГГ-ММ-ДД`)
+          schema:
+            type: string
+            format: date
+        - name: to_date
+          in: query
+          description: Конечная дата диапазона вылета МСК включительно (`ГГГГ-ММ-ДД`)
           schema:
             type: string
             format: date
@@ -477,15 +531,54 @@ paths:
           schema:
             type: string
             example: LED
+        - name: q
+          in: query
+          description: Регистронезависимый поиск подстроки по номеру рейса, аэропорту вылета или прилёта
+          schema:
+            type: string
+            example: S71042
+        - name: page
+          in: query
+          description: Номер страницы (с 0, по умолчанию `0`)
+          schema:
+            type: integer
+            default: 0
+            minimum: 0
+        - name: size
+          in: query
+          description: Размер страницы (`1..500`, в расширенном режиме по умолчанию `500`)
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            example: 30
       responses:
         '200':
-          description: Список ближайших рейсов
+          description: Список рейсов (JSON-массив) с метаданными пагинации в заголовках
+          headers:
+            X-Total-Count:
+              description: Общее число совпавших рейсов по всем страницам
+              schema:
+                type: integer
+                format: int64
+                example: 100
+            X-Has-More:
+              description: Признак наличия следующей страницы (`true` или `false`)
+              schema:
+                type: boolean
+                example: true
           content:
             application/json:
               schema:
                 type: array
                 items:
                   $ref: '#/components/schemas/FlightResponse'
+        '400':
+          description: Некорректные параметры запроса (`BAD_REQUEST`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '401':
           description: Требуется авторизация (`UNAUTHORIZED`)
           content:
@@ -803,22 +896,50 @@ paths:
     get:
       tags: [Интеграция с DCS]
       operationId: listLatestCheckIns
-      summary: Последние принятые регистрации из БД
-      description: 'Доступ: `X-Api-Key` или Bearer (`dcs_provider`, `airline_staff`, `admin`, `passenger_terminal`).'
+      summary: Поиск и постраничный список принятых регистраций из БД
+      description: |-
+        Выполняет серверный поиск по всей таблице `data.passes JOIN data.flights` (без искусственного лимита выборки) с пагинацией `limit`/`offset` и точными заголовками `X-Total-Count` и `X-Has-More`.
+        Доступ: `X-Api-Key` или Bearer (`dcs_provider`, `airline_staff`, `admin`, `passenger_terminal`).
       security:
         - dcsApiKey: []
         - bearerAuth: []
       parameters:
-        - name: limit
+        - name: q
           in: query
+          description: Регистронезависимый поиск по `pnr`, `full_name`, `phone`, `flight_number`, `seat_number` и дате вылета МСК (`YYYY-MM-DD`)
+          schema:
+            type: string
+            example: IVANOV
+        - name: offset
+          in: query
+          description: Смещение от начала выборки (`>= 0`, по умолчанию `0`)
           schema:
             type: integer
-            default: 25
+            default: 0
+            minimum: 0
+        - name: limit
+          in: query
+          description: Размер страницы (`1..500`, по умолчанию `50`)
+          schema:
+            type: integer
+            default: 50
             minimum: 1
-            maximum: 200
+            maximum: 500
       responses:
         '200':
-          description: Список последних посадочных талонов
+          description: Список посадочных талонов (JSON-массив) с метаданными пагинации в заголовках
+          headers:
+            X-Total-Count:
+              description: Общее число совпавших посадочных талонов в БД
+              schema:
+                type: integer
+                format: int64
+                example: 42500
+            X-Has-More:
+              description: Признак наличия следующей страницы (`true` или `false`)
+              schema:
+                type: boolean
+                example: true
           content:
             application/json:
               schema:
@@ -1368,6 +1489,13 @@ components:
             - $ref: '#/components/schemas/DelaySource'
           nullable: true
         comment: { type: string, nullable: true, example: Метеоусловия }
+
+    FlightCalendarDayResponse:
+      type: object
+      properties:
+        date: { type: string, format: date, example: '2026-12-25' }
+        total_flights: { type: integer, format: int64, example: 100 }
+        delayed_flights: { type: integer, format: int64, example: 4 }
 
     FlightResponse:
       type: object

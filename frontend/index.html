@@ -1147,6 +1147,181 @@
     line-height: 1.45;
   }
 
+  /* Compact 90-day Flight Calendar & Pagination */
+  .cal-panel {
+    background: var(--ice-soft);
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .cal-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .cal-quick {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
+  }
+  .cal-pill {
+    border: 1px solid var(--border);
+    background: var(--white);
+    color: var(--navy);
+    font-size: 12px;
+    font-weight: 600;
+    padding: 5px 10px;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: background 0.13s, border-color 0.13s, color 0.13s;
+    white-space: nowrap;
+  }
+  .cal-pill:hover { background: var(--ice); border-color: var(--border-strong); }
+  .cal-pill.active { background: var(--navy); border-color: var(--navy); color: #FFFFFF; }
+
+  .cal-nav {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .cal-nav-btn {
+    width: 27px;
+    height: 27px;
+    border-radius: var(--r-sm);
+    border: 1px solid var(--border);
+    background: var(--white);
+    color: var(--navy);
+    font-size: 14px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background 0.13s, border-color 0.13s;
+  }
+  .cal-nav-btn:hover:not(:disabled) { background: var(--ice); border-color: var(--border-strong); }
+  .cal-nav-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+  .cal-month-label {
+    min-width: 116px;
+    text-align: center;
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--navy);
+  }
+  .cal-toggle-btn {
+    border: 0;
+    background: transparent;
+    color: var(--sky);
+    font-size: 12px;
+    font-weight: 600;
+    padding: 3px 6px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .cal-toggle-btn:hover { text-decoration: underline; }
+
+  .cal-grid {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 4px;
+  }
+  .cal-dow {
+    text-align: center;
+    font-size: 10.5px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.3px;
+    color: var(--muted);
+    padding: 1px 0 3px;
+  }
+  .cal-cell-empty {
+    min-height: 37px;
+  }
+  .cal-day {
+    position: relative;
+    min-height: 37px;
+    padding: 4px 2px;
+    border-radius: var(--r-sm);
+    border: 1px solid var(--border);
+    background: var(--white);
+    color: var(--navy);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 1px;
+    cursor: pointer;
+    transition: background 0.12s, border-color 0.12s, color 0.12s;
+  }
+  .cal-day:hover:not(:disabled) {
+    border-color: var(--sky);
+    background: #F0F6FD;
+  }
+  .cal-day.is-out {
+    background: transparent;
+    border-color: transparent;
+    color: var(--muted);
+    opacity: 0.36;
+    cursor: default;
+  }
+  .cal-day.is-empty-day {
+    background: var(--white);
+    opacity: 0.68;
+  }
+  .cal-day.is-today {
+    border-color: var(--sky);
+  }
+  .cal-day.is-today .cal-day-num {
+    color: var(--sky);
+  }
+  .cal-day.is-selected {
+    background: var(--navy);
+    border-color: var(--navy);
+    color: #FFFFFF;
+    opacity: 1;
+  }
+  .cal-day.is-selected .cal-day-num,
+  .cal-day.is-selected .cal-day-cnt {
+    color: #FFFFFF;
+  }
+  .cal-day-num {
+    font-size: 12.5px;
+    font-weight: 600;
+    line-height: 1.1;
+  }
+  .cal-day-cnt {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    line-height: 1;
+    color: var(--muted);
+  }
+  .cal-delay-dot {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--orange);
+  }
+  .cal-day.is-selected .cal-delay-dot {
+    background: #FB923C;
+    box-shadow: 0 0 0 1.5px var(--navy);
+  }
+  .load-more-wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    padding-top: 8px;
+  }
+
   /* Toast */
   .toast-wrap {
     position: fixed;
@@ -1279,10 +1454,20 @@
       dcsStats: null,
       reportSummary: null,
       ops: null,
+      overviewFlights: [],
+      overviewFlightsTotal: 0,
       flights: [],
       cases: [],
       journal: [],
       adminPasses: [],
+      adminPassesTotal: 0,
+      adminPassesHasMore: false,
+      adminPassesOffset: 0,
+      adminPassesLimit: 50,
+      adminPassesLoading: false,
+      adminPassesLoadingMore: false,
+      adminPassesError: null,
+      adminPassesReqSeq: 0,
       notificationChannels: [],
       emulatorBusy: false,
 
@@ -1298,7 +1483,23 @@
       caseLoading: false,
       caseLoadError: null,
 
-      // Airline & journal filters
+      // Airline 90-day calendar, paginated flights & journal filters
+      flightCalendar: [],
+      flightCalendarMap: {},
+      flightCalendarLoaded: false,
+      flightCalendarLoading: false,
+      flightCalendarMonth: '',
+      flightCalendarOpen: true,
+      flightDateMode: '48h', // '48h' | 'today' | 'tomorrow' | 'date'
+      flightSelectedDate: null,
+      flightsPage: 0,
+      flightsPageSize: 30,
+      flightsTotal: 0,
+      flightsHasMore: false,
+      flightsLoading: false,
+      flightsLoadingMore: false,
+      flightsError: null,
+      flightsReqSeq: 0,
       flightSearch: '',
       flightStatusFilter: 'all',
       selectedFlightId: null,
@@ -1598,8 +1799,58 @@
     };
   }
 
-  const getFlightNum = n => n ? (state.flights.find(f => f.flight_number.toUpperCase() === n.toUpperCase()) || null) : null;
-  const getFlightId  = id => (id ? state.flights.find(f => f.id === id) : null) || state.flights[0] || null;
+  let flightSearchTimer = null;
+  let passSearchTimer = null;
+
+  const RU_MONTHS = ['Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь'];
+  const RU_MONTHS_GEN = ['января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря'];
+  const RU_WEEKDAYS = ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
+
+  function fmtNum(n) {
+    const v = Number(n || 0);
+    if (!Number.isFinite(v)) return '0';
+    return Math.trunc(v).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '\u00A0');
+  }
+
+  function getMskTodayISO() {
+    const mskMs = Date.now() + 3 * 3600 * 1000;
+    return new Date(mskMs).toISOString().slice(0, 10);
+  }
+
+  function addDaysISO(isoDate, delta) {
+    const base = isoDate || getMskTodayISO();
+    const d = new Date(base + 'T00:00:00Z');
+    d.setUTCDate(d.getUTCDate() + delta);
+    return d.toISOString().slice(0, 10);
+  }
+
+  function monthKeyFromISO(isoDate) {
+    return (isoDate || getMskTodayISO()).slice(0, 7);
+  }
+
+  function shiftMonthKey(ym, delta) {
+    const [y, m] = (ym || monthKeyFromISO(getMskTodayISO())).split('-').map(Number);
+    const d = new Date(Date.UTC(y, (m - 1) + delta, 1));
+    return d.toISOString().slice(0, 7);
+  }
+
+  function fmtMonthTitle(ym) {
+    const [y, m] = (ym || monthKeyFromISO(getMskTodayISO())).split('-').map(Number);
+    return `${RU_MONTHS[((m - 1) % 12 + 12) % 12] || ''} ${y}`;
+  }
+
+  function fmtDateRu(isoDate) {
+    if (!isoDate || !/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return isoDate || '';
+    const [y, m, d] = isoDate.split('-').map(Number);
+    return `${d} ${RU_MONTHS_GEN[(m - 1) % 12] || ''} ${y}`;
+  }
+
+  const getFlightNum = n => n
+    ? (state.flights.find(f => f.flight_number.toUpperCase() === n.toUpperCase())
+      || state.overviewFlights.find(f => f.flight_number.toUpperCase() === n.toUpperCase())
+      || null)
+    : null;
+  const getFlightId  = id => (id ? (state.flights.find(f => f.id === id) || state.overviewFlights.find(f => f.id === id)) : null) || state.flights[0] || null;
   const getCaseId    = id => id ? (state.cases.find(c => c.id === id) || null) : null;
   const activeSrv    = (c, t) => c.services.find(s => s.service_type === t && s.status !== 'cancelled') || null;
   const latestSrv    = (c, t) => { const a = c.services.filter(s => s.service_type === t); return a.length ? a[a.length - 1] : null; };
@@ -1653,7 +1904,7 @@
     return 'http://localhost:8080' + rootPath;
   }
 
-  async function apiReq(path, { method = 'GET', body = undefined, token = undefined, timeoutMs = 8000 } = {}) {
+  async function apiReqWithHeaders(path, { method = 'GET', body = undefined, token = undefined, timeoutMs = 8000 } = {}) {
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), timeoutMs);
     const headers = {};
@@ -1676,10 +1927,25 @@
         err.data = data;
         throw err;
       }
-      return data;
+      const totalRaw = r.headers.get('X-Total-Count');
+      const hasMoreRaw = r.headers.get('X-Has-More');
+      const parsedTotal = (totalRaw !== null && totalRaw !== '' && Number.isFinite(Number(totalRaw)))
+        ? Number(totalRaw)
+        : (Array.isArray(data) ? data.length : 0);
+      return {
+        data,
+        headers: r.headers,
+        totalCount: parsedTotal,
+        hasMore: hasMoreRaw !== null ? String(hasMoreRaw).toLowerCase() === 'true' : false
+      };
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  async function apiReq(path, opts = {}) {
+    const res = await apiReqWithHeaders(path, opts);
+    return res.data;
   }
 
   function isoToHHMM(iso) {
@@ -1733,6 +1999,8 @@
     const idx = state.flights.findIndex(x => x.id === mapped.id || (x.flight_number === mapped.flight_number && x.flight_date === mapped.flight_date));
     if (idx >= 0) state.flights[idx] = mapped;
     else state.flights.unshift(mapped);
+    const ovIdx = state.overviewFlights.findIndex(x => x.id === mapped.id || (x.flight_number === mapped.flight_number && x.flight_date === mapped.flight_date));
+    if (ovIdx >= 0) state.overviewFlights[ovIdx] = mapped;
     return mapped;
   }
 
@@ -1776,32 +2044,270 @@
     return state.terminalToken;
   }
 
-  async function syncStaffData() {
+  function handleStaffUnauthorized() {
+    if (!state.authToken) return;
+    clearStaffSession();
+    toast('Сессия истекла, войдите повторно', 'err');
+    navigate('/login', { replace: true });
+  }
+
+  async function loadFlightCalendar({ silent = false } = {}) {
     if (!state.liveMode || !state.authToken || !state.currentStaff) return;
     const role = state.currentStaff.role;
     if (role !== 'admin' && role !== 'airline_staff') return;
+    state.flightCalendarLoading = true;
     try {
-      const [fls, jrn, sum] = await Promise.all([
-        apiReq('/api/v1/flights', { token: state.authToken }),
-        apiReq('/api/v1/journal?limit=100', { token: state.authToken }),
-        apiReq('/api/v1/reports/summary', { token: state.authToken })
-      ]);
-      if (Array.isArray(fls)) {
-        const mapped = fls.map(mapBackendFlight);
-        mapped.sort((a, b) => (b.delay_minutes - a.delay_minutes) || (a.scheduled_departure || '').localeCompare(b.scheduled_departure || ''));
-        state.flights = mapped;
+      const rows = await apiReq('/api/v1/flights/calendar?days=90', { token: state.authToken });
+      if (Array.isArray(rows)) {
+        state.flightCalendar = rows;
+        const map = {};
+        rows.forEach(r => {
+          if (r && r.date) {
+            map[r.date] = {
+              date: r.date,
+              total_flights: Number(r.total_flights || 0),
+              delayed_flights: Number(r.delayed_flights || 0)
+            };
+          }
+        });
+        state.flightCalendarMap = map;
+        state.flightCalendarLoaded = true;
+        if (!state.flightCalendarMonth) {
+          state.flightCalendarMonth = monthKeyFromISO(getMskTodayISO());
+        }
+      }
+    } catch (e) {
+      if (e.status === 401) {
+        if (silent) throw e;
+        handleStaffUnauthorized();
+        return;
+      }
+      console.warn('loadFlightCalendar error:', e);
+    } finally {
+      state.flightCalendarLoading = false;
+      if (!silent && state.view === 'staff-app' && state.activeTab === 'flights') {
+        updateCalendarDom();
+        updateFlightsBannerStatsDom();
+      }
+    }
+  }
+
+  function buildFlightsQueryPath(page) {
+    const params = new URLSearchParams();
+    const today = getMskTodayISO();
+    if (state.flightDateMode === '48h') {
+      params.set('from_date', today);
+      params.set('to_date', addDaysISO(today, 2));
+    } else {
+      const targetDate = state.flightSelectedDate || (state.flightDateMode === 'tomorrow' ? addDaysISO(today, 1) : today);
+      params.set('date', targetDate);
+    }
+    params.set('page', String(page));
+    params.set('size', String(state.flightsPageSize || 30));
+    if (state.flightStatusFilter === 'delayed' || state.flightStatusFilter === 'scheduled') {
+      params.set('status', state.flightStatusFilter);
+    }
+    const q = (state.flightSearch || '').trim();
+    if (q) params.set('q', q);
+    return `/api/v1/flights?${params.toString()}`;
+  }
+
+  async function loadFlightsPage({ reset = false, append = false, silent = false } = {}) {
+    if (!state.liveMode || !state.authToken || !state.currentStaff) return;
+    const role = state.currentStaff.role;
+    if (role !== 'admin' && role !== 'airline_staff') return;
+    if (append && (state.flightsLoadingMore || !state.flightsHasMore)) return;
+
+    const nextPage = append ? (state.flightsPage + 1) : 0;
+    const seq = ++state.flightsReqSeq;
+    state.flightsError = null;
+    if (append) {
+      state.flightsLoadingMore = true;
+    } else {
+      state.flightsLoading = true;
+      if (reset) {
+        state.flightsPage = 0;
+      }
+    }
+    if (!silent && state.view === 'staff-app' && state.activeTab === 'flights') {
+      updateFlightsListDom({ preserveScroll: append });
+    }
+
+    try {
+      const res = await apiReqWithHeaders(buildFlightsQueryPath(nextPage), { token: state.authToken });
+      if (seq !== state.flightsReqSeq) return;
+      const batch = Array.isArray(res.data) ? res.data.map(mapBackendFlight) : [];
+      const prevSelectedId = state.selectedFlightId;
+      if (append) {
+        const seen = new Set(state.flights.map(f => f.id));
+        batch.forEach(f => {
+          if (!seen.has(f.id)) {
+            seen.add(f.id);
+            state.flights.push(f);
+          }
+        });
+      } else {
+        state.flights = batch;
+      }
+      state.flightsPage = nextPage;
+      state.flightsTotal = Math.max(state.flights.length, res.totalCount);
+      state.flightsHasMore = !!res.hasMore && batch.length > 0;
+
+      let selectionChanged = false;
+      if (!append) {
         if (state.flights.length === 0) {
+          if (state.selectedFlightId !== null) selectionChanged = true;
           state.selectedFlightId = null;
           state.delayTimeDraft = '';
           state.delayNextDayDraft = false;
         } else if (!state.flights.some(f => f.id === state.selectedFlightId)) {
+          selectionChanged = true;
           state.selectedFlightId = state.flights[0].id;
+          state.flightPaxSearch = '';
+          state.flightPaxError = null;
           state.delayTimeDraft = state.flights[0].actual_time || state.flights[0].scheduled_time;
           state.delayNextDayDraft = !!state.flights[0].next_day;
+        } else if (prevSelectedId) {
+          const cur = state.flights.find(f => f.id === prevSelectedId);
+          if (cur && !state.delayTimeDraft) {
+            state.delayTimeDraft = cur.actual_time || cur.scheduled_time;
+            state.delayNextDayDraft = !!cur.next_day;
+          }
         }
       }
-      if (Array.isArray(jrn)) {
-        state.journal = jrn.map(e => ({
+      if (selectionChanged && state.selectedFlightId) {
+        loadFlightPassengers(state.selectedFlightId);
+      }
+    } catch (e) {
+      if (seq !== state.flightsReqSeq) return;
+      if (e.status === 401) {
+        if (silent) throw e;
+        handleStaffUnauthorized();
+        return;
+      }
+      state.flightsError = e.message || 'Не удалось загрузить рейсы';
+      console.warn('loadFlightsPage error:', e);
+    } finally {
+      if (seq === state.flightsReqSeq) {
+        state.flightsLoading = false;
+        state.flightsLoadingMore = false;
+        if (!silent && state.view === 'staff-app' && state.activeTab === 'flights') {
+          updateFlightsListDom({ preserveScroll: append });
+          if (!append) updateFlightDetailDom();
+        }
+      }
+    }
+  }
+
+  async function loadAdminPasses({ reset = false, append = false, silent = false, queryOverride = undefined } = {}) {
+    if (!state.liveMode || !state.authToken || state.currentStaff?.role !== 'admin') return;
+    if (append && (state.adminPassesLoadingMore || !state.adminPassesHasMore)) return;
+
+    const limit = state.adminPassesLimit || 50;
+    const nextOffset = append ? state.adminPassesOffset : 0;
+    const rawQ = queryOverride !== undefined ? queryOverride : (state.passSearch || '');
+    const q = rawQ.trim();
+    const params = new URLSearchParams();
+    if (q) params.set('q', q);
+    params.set('limit', String(limit));
+    params.set('offset', String(nextOffset));
+
+    const seq = ++state.adminPassesReqSeq;
+    state.adminPassesError = null;
+    if (append) {
+      state.adminPassesLoadingMore = true;
+    } else {
+      state.adminPassesLoading = true;
+      if (reset) {
+        state.adminPassesOffset = 0;
+      }
+    }
+    if (!silent && state.view === 'staff-app' && state.activeTab === 'passes') {
+      updateAdminPassesDom();
+    }
+
+    try {
+      const res = await apiReqWithHeaders(`/api/v1/integrations/dcs/check-ins?${params.toString()}`, { token: state.authToken });
+      if (seq !== state.adminPassesReqSeq) return;
+      const batch = Array.isArray(res.data) ? res.data : [];
+      if (append) {
+        const seen = new Set(state.adminPasses.map(p => p.id).filter(v => v !== undefined && v !== null));
+        batch.forEach(p => {
+          if (p.id === undefined || p.id === null || !seen.has(p.id)) {
+            if (p.id !== undefined && p.id !== null) seen.add(p.id);
+            state.adminPasses.push(p);
+          }
+        });
+      } else {
+        state.adminPasses = batch;
+      }
+      state.adminPassesOffset = nextOffset + limit;
+      state.adminPassesTotal = Math.max(state.adminPasses.length, res.totalCount);
+      state.adminPassesHasMore = !!res.hasMore && batch.length > 0;
+    } catch (e) {
+      if (seq !== state.adminPassesReqSeq) return;
+      if (e.status === 401) {
+        if (silent) throw e;
+        handleStaffUnauthorized();
+        return;
+      }
+      state.adminPassesError = e.message || 'Не удалось загрузить регистрации пассажиров';
+      console.warn('loadAdminPasses error:', e);
+    } finally {
+      if (seq === state.adminPassesReqSeq) {
+        state.adminPassesLoading = false;
+        state.adminPassesLoadingMore = false;
+        if (!silent && state.view === 'staff-app') {
+          if (state.activeTab === 'passes') updateAdminPassesDom();
+          else if (state.activeTab === 'barcodes') render();
+        }
+      }
+    }
+  }
+
+  async function syncStaffData({ preserveFlights = false } = {}) {
+    if (!state.liveMode || !state.authToken || !state.currentStaff) return;
+    const role = state.currentStaff.role;
+    if (role !== 'admin' && role !== 'airline_staff') return;
+    try {
+      const coreCalls = [
+        apiReq('/api/v1/journal?limit=100', { token: state.authToken }),
+        apiReq('/api/v1/reports/summary', { token: state.authToken }),
+        apiReq('/api/v1/reports/operations', { token: state.authToken }),
+        apiReq('/api/v1/integrations/dcs/stats')
+      ];
+      if (role === 'admin') {
+        coreCalls.push(apiReqWithHeaders('/api/v1/flights?size=12', { token: state.authToken }));
+        coreCalls.push(apiReq('/api/v1/admin/notifications/channels', { token: state.authToken }));
+      }
+
+      const parallelTasks = [Promise.allSettled(coreCalls)];
+      const shouldLoadCalendar = !state.flightCalendarLoaded || state.activeTab === 'flights' || preserveFlights;
+      if (shouldLoadCalendar) {
+        parallelTasks.push(loadFlightCalendar({ silent: true }));
+      }
+      if (!preserveFlights && (state.activeTab === 'flights' || (role === 'airline_staff' && state.flights.length === 0))) {
+        parallelTasks.push(loadFlightsPage({ reset: true, silent: true }));
+      }
+      if (role === 'admin' && (state.activeTab === 'passes' || (state.activeTab === 'barcodes' && state.adminPasses.length === 0))) {
+        parallelTasks.push(loadAdminPasses({
+          reset: true,
+          silent: true,
+          queryOverride: state.activeTab === 'passes' ? undefined : ''
+        }));
+      }
+
+      const [coreResults] = await Promise.all(parallelTasks);
+      const [jrnRes, sumRes, opsRes, statsRes, ovRes, chRes] = coreResults;
+
+      for (const r of coreResults) {
+        if (r && r.status === 'rejected' && r.reason?.status === 401) {
+          throw r.reason;
+        }
+      }
+
+      if (jrnRes && jrnRes.status === 'fulfilled' && Array.isArray(jrnRes.value)) {
+        state.journal = jrnRes.value.map(e => ({
           id: e.id,
           time: isoToHHMM(e.timestamp) || '—',
           event: e.event,
@@ -1811,27 +2317,20 @@
           details: e.details || [e.service_type, e.case_id].filter(Boolean).join(' · ')
         }));
       }
-      state.reportSummary = sum;
-
-      const extraCalls = [
-        apiReq('/api/v1/reports/operations', { token: state.authToken }),
-        apiReq('/api/v1/integrations/dcs/stats')
-      ];
-      if (role === 'admin') {
-        extraCalls.push(apiReq('/api/v1/integrations/dcs/check-ins?limit=100', { token: state.authToken }));
-        extraCalls.push(apiReq('/api/v1/admin/notifications/channels', { token: state.authToken }));
-      }
-      const [opsRes, statsRes, passesRes, chRes] = await Promise.allSettled(extraCalls);
+      if (sumRes && sumRes.status === 'fulfilled') state.reportSummary = sumRes.value;
       if (opsRes && opsRes.status === 'fulfilled') state.ops = opsRes.value;
       if (statsRes && statsRes.status === 'fulfilled') state.dcsStats = statsRes.value;
-      if (passesRes && passesRes.status === 'fulfilled' && Array.isArray(passesRes.value)) {
-        state.adminPasses = passesRes.value;
+      if (ovRes && ovRes.status === 'fulfilled') {
+        const mappedOv = Array.isArray(ovRes.value?.data) ? ovRes.value.data.map(mapBackendFlight) : [];
+        state.overviewFlights = mappedOv;
+        state.overviewFlightsTotal = Math.max(mappedOv.length, ovRes.value?.totalCount || mappedOv.length);
       }
       if (chRes && chRes.status === 'fulfilled') {
         const raw = chRes.value;
         state.notificationChannels = Array.isArray(raw) ? raw : (Array.isArray(raw?.channels) ? raw.channels : (Array.isArray(raw?.items) ? raw.items : []));
       }
-      if (state.selectedFlightId) {
+
+      if (state.activeTab === 'flights' && state.selectedFlightId) {
         loadFlightPassengers(state.selectedFlightId);
       }
     } catch (e) {
@@ -1843,7 +2342,20 @@
       }
       console.warn('syncStaffData error:', e);
     }
-    render();
+
+    const activeId = document.activeElement?.id;
+    if (state.view === 'staff-app' && state.activeTab === 'flights' && (preserveFlights || activeId === 'f-search' || activeId === 'f-pax-search' || activeId === 'f-time' || activeId === 'f-comment')) {
+      updateCalendarDom();
+      updateFlightsBannerStatsDom();
+      updateFlightsListDom({ preserveScroll: true });
+      if (activeId !== 'f-time' && activeId !== 'f-comment' && activeId !== 'f-pax-search') {
+        updateFlightDetailDom();
+      }
+    } else if (state.view === 'staff-app' && state.activeTab === 'passes' && activeId === 'p-admin-search') {
+      updateAdminPassesDom();
+    } else {
+      render();
+    }
   }
 
   async function loadPassengerCase(caseId) {
@@ -2031,15 +2543,12 @@
     } finally {
       if (state.selectedFlightId === flightId) {
         state.flightPaxLoading = false;
-        const activeId = document.activeElement?.id;
-        if (activeId !== 'f-pax-search' && activeId !== 'f-search' && activeId !== 'f-comment' && activeId !== 'f-time') {
+        const panel = document.getElementById('flight-pax-card');
+        if (panel) {
+          panel.innerHTML = renderFlightPassengersInner(getFlightId(flightId));
+          bindFlightPassengersEvents(panel);
+        } else if (state.view === 'staff-app' && state.activeTab === 'flights') {
           render();
-        } else {
-          const panel = document.getElementById('flight-pax-card');
-          if (panel) {
-            panel.innerHTML = renderFlightPassengersInner(getFlightId(flightId));
-            bindFlightPassengersEvents(panel);
-          }
         }
       }
     }
@@ -2189,6 +2698,8 @@
       credentials: 'same-origin',
       headers: prevToken ? { Authorization: 'Bearer ' + prevToken } : {}
     }).catch(() => {});
+    clearTimeout(flightSearchTimer);
+    clearTimeout(passSearchTimer);
     revokeBarcodeUrl();
     clearStaffSession();
     state.loginInput = '';
@@ -2197,6 +2708,33 @@
     state.reportSummary = null;
     state.ops = null;
     state.dcsStats = null;
+    state.overviewFlights = [];
+    state.overviewFlightsTotal = 0;
+    state.flights = [];
+    state.flightCalendar = [];
+    state.flightCalendarMap = {};
+    state.flightCalendarLoaded = false;
+    state.flightCalendarLoading = false;
+    state.flightCalendarMonth = '';
+    state.flightDateMode = '48h';
+    state.flightSelectedDate = null;
+    state.flightsPage = 0;
+    state.flightsTotal = 0;
+    state.flightsHasMore = false;
+    state.flightsLoading = false;
+    state.flightsLoadingMore = false;
+    state.flightsError = null;
+    state.flightSearch = '';
+    state.flightStatusFilter = 'all';
+    state.selectedFlightId = null;
+    state.adminPasses = [];
+    state.adminPassesTotal = 0;
+    state.adminPassesHasMore = false;
+    state.adminPassesOffset = 0;
+    state.adminPassesLoading = false;
+    state.adminPassesLoadingMore = false;
+    state.adminPassesError = null;
+    state.passSearch = '';
     state.journal = [];
     state.notificationChannels = [];
     state.flightPassengers = {};
@@ -2384,7 +2922,7 @@
       });
       upsertFlightFromBackend(updated);
       toast(`Рейс ${updated.flight_number} обновлён (задержка ${fmtDur(updated.delay_minutes)})`, 'orange');
-      await syncStaffData();
+      await syncStaffData({ preserveFlights: true });
     } catch (e) {
       toast(e.message || 'Ошибка обновления рейса', 'err');
     }
@@ -2780,7 +3318,9 @@
 
   /* ----- ADMIN OVERVIEW (/admin) ----- */
   function renderAdminOverview() {
-    const delayed = state.flights.filter(f => f.status === 'delayed').length;
+    const ovFlights = state.overviewFlights.length ? state.overviewFlights : state.flights.slice(0, 12);
+    const ovTotal = state.overviewFlightsTotal || ovFlights.length;
+    const delayed = ovFlights.filter(f => f.status === 'delayed').length;
     const ops = state.ops;
     const kpiDelayed  = state.reportSummary ? state.reportSummary.flights_delayed : delayed;
     const kpiCases    = (ops ? (ops.scanned_passes_total || 0) : 0) + (state.reportSummary ? state.reportSummary.cases_total : 0);
@@ -2882,8 +3422,8 @@
         <section class="card">
           <div class="card-head">
             <div>
-              <h2 class="card-title">${ICO.plane}Табло рейсов · МСК (показано ${Math.min(state.flights.length, 12)} из ${state.flights.length})</h2>
-              <div class="muted" style="font-size:12.5px">Ближайшие 2 дня (48 ч) по московскому времени · вылетевшие рейсы очищаются автоматически</div>
+              <h2 class="card-title">${ICO.plane}Табло рейсов · МСК (показано ${ovFlights.length} из ${fmtNum(ovTotal)})</h2>
+              <div class="muted" style="font-size:12.5px">Ближайшие рейсы по московскому времени · вылетевшие рейсы очищаются автоматически</div>
             </div>
             <a href="${routeHref('/admin/flights')}" data-route="/admin/flights" class="btn btn-soft btn-sm">Все рейсы →</a>
           </div>
@@ -2891,9 +3431,9 @@
             <table class="table">
               <thead><tr><th>Рейс</th><th>Маршрут</th><th>План → Факт (МСК)</th><th>Статус</th></tr></thead>
               <tbody>
-                ${state.flights.length === 0
+                ${ovFlights.length === 0
                   ? '<tr><td colspan="4" class="muted" style="text-align:center; padding:18px">Рейсов в системе пока нет.</td></tr>'
-                  : state.flights.slice(0, 12).map(f => `
+                  : ovFlights.slice(0, 12).map(f => `
                   <tr>
                     <td class="mono"><strong>${esc(f.flight_number)}</strong></td>
                     <td>${esc(f.origin)} → ${esc(f.destination)}</td>
@@ -2968,17 +3508,104 @@
     return hhmm ? `${d} · ${hhmm}` : d;
   }
 
-  function renderAdminPassesTab() {
-    const q = (state.passSearch || '').trim().toUpperCase();
-    const list = (state.adminPasses || []).filter(p => {
-      if (!q) return true;
-      const hay = [
-        p.flight_number, p.flight_date, p.origin, p.destination,
-        p.full_name, p.surname, p.given_name, p.pnr, p.seat, p.phone
-      ].filter(Boolean).join(' ').toUpperCase();
-      return hay.includes(q);
-    });
+  function renderAdminPassesMetaText() {
+    const shown = (state.adminPasses || []).length;
+    const total = Math.max(shown, Number(state.adminPassesTotal || 0));
+    if (state.adminPassesLoading && shown === 0) return 'Загружаем регистрации…';
+    return `Показано ${fmtNum(shown)} из ${fmtNum(total)}`;
+  }
 
+  function renderAdminPassesBody() {
+    const list = state.adminPasses || [];
+    const total = Math.max(list.length, Number(state.adminPassesTotal || 0));
+    const q = (state.passSearch || '').trim();
+
+    if (state.adminPassesLoading && list.length === 0) {
+      return '<div class="muted" style="text-align:center; padding:26px">Загружаем регистрации пассажиров…</div>';
+    }
+    if (state.adminPassesError && list.length === 0) {
+      return `<div class="decision-box deny" style="padding:12px 14px; font-size:13px">${esc(state.adminPassesError)}</div>`;
+    }
+
+    return `
+      <div class="table-wrap">
+        <table class="table">
+          <thead>
+            <tr>
+              <th>Рейс и маршрут</th>
+              <th>Пассажир и фамилия</th>
+              <th>Код брони (PNR)</th>
+              <th>Место / Телефон</th>
+              <th>Регистрация</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            ${list.length === 0
+              ? `<tr><td colspan="6" class="muted" style="text-align:center; padding:22px">${q ? `По запросу «${esc(q)}» регистрации не найдены.` : 'Принятых регистраций пассажиров пока нет.'}</td></tr>`
+              : list.map((p, idx) => {
+                const paxName = p.full_name || [p.surname, p.given_name].filter(Boolean).join(' ') || '—';
+                const surname = extractSurname(p);
+                const pnr = (p.pnr || '').trim().toUpperCase();
+                const regTime = fmtDateTime(p.checked_in_at || p.received_at);
+                const rawKey = `${p.id ?? idx}`;
+                return `
+                  <tr>
+                    <td>
+                      <div class="mono"><strong>${esc(p.flight_number || '—')}</strong> · ${esc(p.origin || '')} → ${esc(p.destination || '')}</div>
+                      <div class="muted mono" style="font-size:11.5px">${esc(p.flight_date || '')}</div>
+                    </td>
+                    <td>
+                      <div class="copy-inline">
+                        <span style="font-weight:700">${esc(paxName)}</span>
+                        ${surname ? `<button type="button" class="btn-copy-chip" data-copy-surname="${esc(surname)}" title="Скопировать фамилию ${esc(surname)}">${ICO.copy}<span>${esc(surname)}</span></button>` : ''}
+                      </div>
+                    </td>
+                    <td>
+                      ${pnr ? `
+                        <div class="copy-inline">
+                          <span class="pill pill-ice mono" style="font-size:13px; letter-spacing:0.05em">${esc(pnr)}</span>
+                          <button type="button" class="btn-copy-chip" data-copy-pnr="${esc(pnr)}" title="Скопировать код брони ${esc(pnr)}">${ICO.copy}<span>PNR</span></button>
+                        </div>
+                      ` : '<span class="muted">—</span>'}
+                    </td>
+                    <td>
+                      <div class="mono">Место <strong>${esc(p.seat || '—')}</strong></div>
+                      ${p.phone ? `<div class="muted mono" style="font-size:12px">${esc(p.phone)}</div>` : '<div class="muted" style="font-size:12px">Телефон не указан</div>'}
+                    </td>
+                    <td class="mono muted" style="font-size:12px; white-space:nowrap">${esc(regTime)}</td>
+                    <td style="text-align:right; white-space:nowrap">
+                      <button type="button" class="btn-barcode" data-pass-barcode="${esc(rawKey)}" title="Открыть штрихкод посадочного">${ICO.barcode}<span>Штрихкод</span></button>
+                    </td>
+                  </tr>
+                `;
+              }).join('')}
+          </tbody>
+        </table>
+      </div>
+      ${state.adminPassesHasMore ? `
+        <div class="load-more-wrap">
+          <button type="button" class="btn btn-soft" id="btn-passes-more" ${state.adminPassesLoadingMore ? 'disabled' : ''}>
+            ${state.adminPassesLoadingMore ? 'Загружаем…' : `Загрузить ещё (показано ${fmtNum(list.length)} из ${fmtNum(total)})`}
+          </button>
+        </div>
+      ` : ''}
+    `;
+  }
+
+  function updateAdminPassesDom() {
+    const meta = document.getElementById('passes-count-meta');
+    if (meta) meta.textContent = renderAdminPassesMetaText();
+    const zone = document.getElementById('passes-table-zone');
+    if (zone) {
+      const prevY = window.scrollY;
+      zone.innerHTML = renderAdminPassesBody();
+      bindAdminPassesEvents(zone);
+      if (Math.abs(window.scrollY - prevY) > 2) window.scrollTo(0, prevY);
+    }
+  }
+
+  function renderAdminPassesTab() {
     return `
       <div class="role-banner navy">
         <div>
@@ -2990,64 +3617,15 @@
 
       <section class="card">
         <div class="card-head">
-          <h2 class="card-title">${ICO.ticket}Регистрации пассажиров (${list.length})</h2>
-          <input id="p-admin-search" type="text" class="input" value="${esc(state.passSearch || '')}" placeholder="Поиск по PNR, фамилии, рейсу или телефону…" style="max-width:340px; padding:8px 12px; font-size:13px">
+          <div>
+            <h2 class="card-title">${ICO.ticket}Регистрации пассажиров</h2>
+            <div class="muted" id="passes-count-meta" style="font-size:12.5px">${esc(renderAdminPassesMetaText())}</div>
+          </div>
+          <input id="p-admin-search" type="text" class="input" value="${esc(state.passSearch || '')}" placeholder="Поиск по PNR, фамилии, рейсу, дате или телефону…" style="max-width:360px; padding:8px 12px; font-size:13px">
         </div>
 
-        <div class="table-wrap">
-          <table class="table">
-            <thead>
-              <tr>
-                <th>Рейс и маршрут</th>
-                <th>Пассажир и фамилия</th>
-                <th>Код брони (PNR)</th>
-                <th>Место / Телефон</th>
-                <th>Регистрация</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody>
-              ${list.length === 0
-                ? '<tr><td colspan="6" class="muted" style="text-align:center; padding:22px">Принятых регистраций пассажиров пока нет.</td></tr>'
-                : list.map((p, idx) => {
-                  const paxName = p.full_name || [p.surname, p.given_name].filter(Boolean).join(' ') || '—';
-                  const surname = extractSurname(p);
-                  const pnr = (p.pnr || '').trim().toUpperCase();
-                  const regTime = fmtDateTime(p.checked_in_at || p.received_at);
-                  const rawKey = `${p.id ?? idx}`;
-                  return `
-                    <tr>
-                      <td>
-                        <div class="mono"><strong>${esc(p.flight_number || '—')}</strong> · ${esc(p.origin || '')} → ${esc(p.destination || '')}</div>
-                        <div class="muted mono" style="font-size:11.5px">${esc(p.flight_date || '')}</div>
-                      </td>
-                      <td>
-                        <div class="copy-inline">
-                          <span style="font-weight:700">${esc(paxName)}</span>
-                          ${surname ? `<button type="button" class="btn-copy-chip" data-copy-surname="${esc(surname)}" title="Скопировать фамилию ${esc(surname)}">${ICO.copy}<span>${esc(surname)}</span></button>` : ''}
-                        </div>
-                      </td>
-                      <td>
-                        ${pnr ? `
-                          <div class="copy-inline">
-                            <span class="pill pill-ice mono" style="font-size:13px; letter-spacing:0.05em">${esc(pnr)}</span>
-                            <button type="button" class="btn-copy-chip" data-copy-pnr="${esc(pnr)}" title="Скопировать код брони ${esc(pnr)}">${ICO.copy}<span>PNR</span></button>
-                          </div>
-                        ` : '<span class="muted">—</span>'}
-                      </td>
-                      <td>
-                        <div class="mono">Место <strong>${esc(p.seat || '—')}</strong></div>
-                        ${p.phone ? `<div class="muted mono" style="font-size:12px">${esc(p.phone)}</div>` : '<div class="muted" style="font-size:12px">Телефон не указан</div>'}
-                      </td>
-                      <td class="mono muted" style="font-size:12px; white-space:nowrap">${esc(regTime)}</td>
-                      <td style="text-align:right; white-space:nowrap">
-                        <button type="button" class="btn-barcode" data-pass-barcode="${esc(rawKey)}" title="Открыть штрихкод посадочного">${ICO.barcode}<span>Штрихкод</span></button>
-                      </td>
-                    </tr>
-                  `;
-                }).join('')}
-            </tbody>
-          </table>
+        <div id="passes-table-zone">
+          ${renderAdminPassesBody()}
         </div>
       </section>
     `;
@@ -3272,8 +3850,195 @@
     `;
   }
 
-  /* ----- AIRLINE CABINET (/airline & /admin/flights — 2-day / 48h Departure Board + Delays, NO JSON upload) ----- */
-  function renderAirlineCabinet() {
+  /* ----- AIRLINE CABINET (/airline & /admin/flights — 90-day Calendar + Paginated Departure Board + Delays) ----- */
+  function flightBoardScopeLabel() {
+    const today = getMskTodayISO();
+    const tomorrow = addDaysISO(today, 1);
+    if (state.flightDateMode === '48h') return 'Ближайшие 48 ч';
+    if (state.flightDateMode === 'today') return `Сегодня · ${fmtDateRu(today)}`;
+    if (state.flightDateMode === 'tomorrow') return `Завтра · ${fmtDateRu(tomorrow)}`;
+    return fmtDateRu(state.flightSelectedDate || today);
+  }
+
+  function getCalendarStatsSummary() {
+    if (state.flightCalendarLoaded && state.flightCalendar.length > 0) {
+      let total = 0, delayed = 0;
+      state.flightCalendar.forEach(d => {
+        total += Number(d.total_flights || 0);
+        delayed += Number(d.delayed_flights || 0);
+      });
+      return { total, delayed };
+    }
+    const delayed = state.flights.filter(x => x.status === 'delayed' || x.delay_minutes > 0).length;
+    const total = Math.max(state.flights.length, Number(state.flightsTotal || 0));
+    return { total, delayed };
+  }
+
+  function renderFlightsBannerStatsText() {
+    const s = getCalendarStatsSummary();
+    return `Задержано рейсов: ${fmtNum(s.delayed)} из ${fmtNum(s.total)}`;
+  }
+
+  function updateFlightsBannerStatsDom() {
+    const el = document.getElementById('flights-banner-stats');
+    if (el) el.textContent = renderFlightsBannerStatsText();
+  }
+
+  function renderFlightCalendarInner() {
+    const today = getMskTodayISO();
+    let maxDate = addDaysISO(today, 90);
+    if (state.flightCalendar.length > 0) {
+      const last = state.flightCalendar[state.flightCalendar.length - 1]?.date;
+      if (last && last > maxDate) maxDate = last;
+    }
+    const minMonth = monthKeyFromISO(today);
+    const maxMonth = monthKeyFromISO(maxDate);
+    let viewMonth = state.flightCalendarMonth || minMonth;
+    if (viewMonth < minMonth) viewMonth = minMonth;
+    if (viewMonth > maxMonth) viewMonth = maxMonth;
+    state.flightCalendarMonth = viewMonth;
+
+    const [year, month] = viewMonth.split('-').map(Number);
+    const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    const rawDow = new Date(Date.UTC(year, month - 1, 1)).getUTCDay();
+    const leadingBlanks = (rawDow + 6) % 7;
+
+    let cellsHtml = '';
+    for (let i = 0; i < leadingBlanks; i++) {
+      cellsHtml += '<div class="cal-cell-empty" aria-hidden="true"></div>';
+    }
+    for (let d = 1; d <= daysInMonth; d++) {
+      const iso = `${year}-${String(month).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      const info = state.flightCalendarMap[iso] || null;
+      const total = info ? Number(info.total_flights || 0) : 0;
+      const delayed = info ? Number(info.delayed_flights || 0) : 0;
+      const inWindow = iso >= today && iso <= maxDate;
+      const isSelected = state.flightDateMode !== '48h' && state.flightSelectedDate === iso;
+      const isToday = iso === today;
+      const cls = [
+        'cal-day',
+        !inWindow ? 'is-out' : '',
+        inWindow && total === 0 ? 'is-empty-day' : '',
+        isToday ? 'is-today' : '',
+        isSelected ? 'is-selected' : ''
+      ].filter(Boolean).join(' ');
+      const title = inWindow
+        ? `${fmtDateRu(iso)}: рейсов ${total}${delayed > 0 ? `, задержано ${delayed}` : ''}`
+        : fmtDateRu(iso);
+      cellsHtml += `
+        <button type="button" class="${cls}" data-cal-date="${iso}" title="${esc(title)}" ${!inWindow ? 'disabled' : ''}>
+          <span class="cal-day-num">${d}</span>
+          ${total > 0 ? `<span class="cal-day-cnt">${total}</span>` : (inWindow ? '<span class="cal-day-cnt">·</span>' : '')}
+          ${delayed > 0 ? `<span class="cal-delay-dot" aria-label="Задержано: ${delayed}"></span>` : ''}
+        </button>
+      `;
+    }
+
+    return `
+      <div class="cal-top">
+        <div class="cal-quick">
+          <button type="button" class="cal-pill ${state.flightDateMode === '48h' ? 'active' : ''}" data-fquick="48h">Ближайшие 48 ч</button>
+          <button type="button" class="cal-pill ${state.flightDateMode === 'today' ? 'active' : ''}" data-fquick="today">Сегодня</button>
+          <button type="button" class="cal-pill ${state.flightDateMode === 'tomorrow' ? 'active' : ''}" data-fquick="tomorrow">Завтра</button>
+        </div>
+        <div class="cal-nav">
+          ${state.flightCalendarOpen ? `
+            <button type="button" class="cal-nav-btn" id="btn-cal-prev" title="Предыдущий месяц" ${viewMonth <= minMonth ? 'disabled' : ''}>&lsaquo;</button>
+            <span class="cal-month-label">${esc(fmtMonthTitle(viewMonth))}</span>
+            <button type="button" class="cal-nav-btn" id="btn-cal-next" title="Следующий месяц" ${viewMonth >= maxMonth ? 'disabled' : ''}>&rsaquo;</button>
+          ` : ''}
+          <button type="button" class="cal-toggle-btn" id="btn-cal-toggle">${state.flightCalendarOpen ? 'Скрыть' : 'Календарь'}</button>
+        </div>
+      </div>
+      ${state.flightCalendarOpen ? `
+        <div class="cal-grid">
+          ${RU_WEEKDAYS.map(w => `<div class="cal-dow">${w}</div>`).join('')}
+          ${cellsHtml}
+        </div>
+      ` : ''}
+    `;
+  }
+
+  function updateCalendarDom() {
+    const box = document.getElementById('flights-calendar-box');
+    if (box) {
+      box.innerHTML = renderFlightCalendarInner();
+      bindCalendarEvents(box);
+    }
+  }
+
+  function renderFlightsBoardMetaText() {
+    const shown = state.flights.length;
+    const total = Math.max(shown, Number(state.flightsTotal || 0));
+    if (state.flightsLoading && shown === 0) return 'Загружаем рейсы…';
+    return `Показано ${fmtNum(shown)} из ${fmtNum(total)} · время МСК`;
+  }
+
+  function renderFlightsBoardResultsInner() {
+    const f = getFlightId(state.selectedFlightId);
+    const total = Math.max(state.flights.length, Number(state.flightsTotal || 0));
+
+    if (state.flightsLoading && state.flights.length === 0) {
+      return '<div id="flights-list-scroll" class="stack" style="gap:10px; max-height:460px; overflow:auto"><div class="muted" style="font-size:13px; padding:18px 4px">Загружаем расписание рейсов…</div></div>';
+    }
+    if (state.flightsError && state.flights.length === 0) {
+      return `<div id="flights-list-scroll" class="stack" style="gap:10px; max-height:460px; overflow:auto"><div class="decision-box deny" style="padding:11px 14px; font-size:13px">${esc(state.flightsError)}</div></div>`;
+    }
+
+    const rowsHtml = state.flights.length === 0
+      ? '<div class="muted" style="font-size:13px; padding:16px 4px">Подходящих рейсов за выбранный период нет.</div>'
+      : state.flights.map(fl => {
+          const cnt = fl.cases_count || state.cases.filter(c => c.flight_number === fl.flight_number).length;
+          return `
+            <button type="button" class="row-card clickable ${f && fl.id === f.id ? 'selected' : ''}" data-flight="${esc(fl.id)}">
+              <div>
+                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap">
+                  <strong class="mono" style="font-size:15px">${esc(fl.flight_number)}</strong>
+                  <span style="font-weight:700">${esc(fl.origin)} → ${esc(fl.destination)}</span>
+                  <span class="muted mono" style="font-size:11.5px">${esc(fl.flight_date || RULES.flight_date)}</span>
+                </div>
+                <div class="muted" style="font-size:12.5px; margin-top:2px">
+                  План ${esc(fl.scheduled_time)}${fl.actual_time ? ` → Факт ${esc(fl.actual_time)}${fl.next_day ? ' (+1д)' : ''}` : ''} · обращений: ${cnt}
+                </div>
+              </div>
+              <span class="pill ${fl.delay_minutes > 0 ? 'pill-sky' : 'pill-ok'}">${fl.delay_minutes > 0 ? fmtDur(fl.delay_minutes) : 'Вовремя'}</span>
+            </button>
+          `;
+        }).join('');
+
+    return `
+      <div id="flights-list-scroll" class="stack" style="gap:10px; max-height:460px; overflow:auto">
+        ${rowsHtml}
+      </div>
+      ${state.flightsHasMore ? `
+        <div class="load-more-wrap">
+          <button type="button" class="btn btn-soft btn-block" id="btn-flights-more" ${state.flightsLoadingMore ? 'disabled' : ''}>
+            ${state.flightsLoadingMore ? 'Загружаем…' : `Загрузить ещё (показано ${fmtNum(state.flights.length)} из ${fmtNum(total)})`}
+          </button>
+        </div>
+      ` : ''}
+    `;
+  }
+
+  function updateFlightsListDom({ preserveScroll = false } = {}) {
+    const titleEl = document.getElementById('flights-board-title');
+    if (titleEl) titleEl.innerHTML = `${ICO.plane}Табло вылетов · ${esc(flightBoardScopeLabel())}`;
+    const metaEl = document.getElementById('flights-board-meta');
+    if (metaEl) metaEl.textContent = renderFlightsBoardMetaText();
+    const results = document.getElementById('flights-board-results');
+    if (results) {
+      const prevScrollEl = document.getElementById('flights-list-scroll');
+      const prevScrollTop = (preserveScroll && prevScrollEl) ? prevScrollEl.scrollTop : 0;
+      results.innerHTML = renderFlightsBoardResultsInner();
+      bindFlightsListEvents(results);
+      if (preserveScroll) {
+        const nextScrollEl = document.getElementById('flights-list-scroll');
+        if (nextScrollEl) nextScrollEl.scrollTop = prevScrollTop;
+      }
+    }
+  }
+
+  function renderFlightDetailColInner() {
     const isAirline = state.currentStaff?.role === 'airline_staff';
     const f = getFlightId(state.selectedFlightId);
     if (f && !state.delayTimeDraft) {
@@ -3282,8 +4047,73 @@
     }
     const diff = f ? calcDelay(f.scheduled_time, state.delayTimeDraft, state.delayNextDayDraft) : null;
     const valid = diff !== null && diff >= 0;
-    const fCases = f ? state.cases.filter(c => c.flight_number === f.flight_number) : [];
-    const delayedCount = state.flights.filter(x => x.status === 'delayed').length;
+
+    if (!f) {
+      return `
+        <section class="card soft">
+          <h2 class="card-title">Рейсы не выбраны</h2>
+          <div class="muted" style="font-size:13.5px">За выбранный период подходящих рейсов не найдено. Выберите другую дату в календаре или сбросьте фильтр.</div>
+        </section>
+      `;
+    }
+
+    return `
+      <section class="card">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">${isAirline ? 'Управление рейсом' : 'Сведения о рейсе'} ${esc(f.flight_number)}</h2>
+            <div class="muted" style="font-size:12.5px">${esc(f.origin_city)} → ${esc(f.dest_city)} · ${esc(f.flight_date || '')} · план ${esc(f.scheduled_time)} МСК</div>
+          </div>
+          <span class="pill pill-ice">${isNight(f.scheduled_time) ? 'Ночной порог 6 ч' : 'Дневной порог 8 ч'}</span>
+        </div>
+
+        ${isAirline ? `
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; align-items:end">
+            <div class="field">
+              <label for="f-time">Фактический вылет (МСК)</label>
+              <input id="f-time" type="time" class="input mono" value="${esc(state.delayTimeDraft)}" style="font-size:17px; font-weight:700">
+            </div>
+            <label style="display:flex; align-items:center; gap:8px; padding-bottom:12px; font-size:13.5px; font-weight:600; cursor:pointer">
+              <input type="checkbox" id="f-next" ${state.delayNextDayDraft ? 'checked' : ''}>
+              <span>Вылет на следующие сутки (+1 д)</span>
+            </label>
+          </div>
+
+          <div class="field">
+            <label for="f-comment">Причина / комментарий в журнал</label>
+            <input id="f-comment" type="text" class="input" value="${esc(state.delayCommentDraft)}" placeholder="Например: резервный борт подан раньше">
+          </div>
+
+          <div id="delay-impact-box">${renderDelayImpact(f, diff, valid)}</div>
+
+          <button type="button" class="btn btn-orange" id="btn-apply-delay" ${!valid ? 'disabled' : ''}>Применить и пересчитать права</button>
+        ` : `
+          <div class="stack" style="gap:10px">
+            <div class="row-card">
+              <span>Статус вылета</span>
+              <strong class="mono">${f.delay_minutes > 0 ? `Задержка ${fmtDur(f.delay_minutes)} (факт ${esc(f.actual_time || '—')} МСК)` : 'По расписанию'}</strong>
+            </div>
+            <div class="muted" style="font-size:13px">Ввод и изменение задержки рейса доступны только сотруднику авиакомпании.</div>
+          </div>
+        `}
+      </section>
+
+      <section class="card" id="flight-pax-card">
+        ${renderFlightPassengersInner(f)}
+      </section>
+    `;
+  }
+
+  function updateFlightDetailDom() {
+    const col = document.getElementById('flight-detail-col');
+    if (col) {
+      col.innerHTML = renderFlightDetailColInner();
+      bindFlightDetailEvents(col);
+    }
+  }
+
+  function renderAirlineCabinet() {
+    const isAirline = state.currentStaff?.role === 'airline_staff';
 
     const readOnlyNotice = isAirline ? '' : `
       <div class="decision-box info" style="padding:13px 16px; font-size:13.5px">
@@ -3295,10 +4125,10 @@
       <div class="role-banner navy">
         <div>
           <h1>${isAirline ? 'Кабинет сотрудника авиакомпании' : 'Табло рейсов'}</h1>
-          <p>${isAirline ? 'Управление задержками рейсов на 2 дня вперёд и автоматический пересчёт прав пассажиров по ФАП-82' : 'Актуальное табло рейсов на 2 дня (48 ч, МСК) и статус задержек'}</p>
+          <p>${isAirline ? 'Управление задержками рейсов на 90 дней вперёд и автоматический пересчёт прав пассажиров по ФАП-82' : 'Расписание рейсов на 90 дней (МСК), календарь вылетов и статус задержек'}</p>
         </div>
         <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap">
-          <span class="pill pill-ice">Задержано рейсов: ${delayedCount} из ${state.flights.length}</span>
+          <span class="pill pill-ice" id="flights-banner-stats">${esc(renderFlightsBannerStatsText())}</span>
           <button type="button" class="btn-out" id="btn-ov-refresh">Обновить</button>
         </div>
       </div>
@@ -3306,109 +4136,34 @@
       ${readOnlyNotice}
 
       <div class="grid-2">
-        <!-- LEFT: 2-Day (48h) Departure Board -->
+        <!-- LEFT: 90-Day Calendar + Paginated Departure Board -->
         <section class="card">
           <div class="card-head">
             <div>
-              <h2 class="card-title">${ICO.plane}Табло вылетов · Ближайшие 2 дня (48 ч) · МСК (${state.flights.length})</h2>
-              <div class="muted" style="font-size:12.5px">Вылетевшие рейсы очищаются автоматически</div>
+              <h2 class="card-title" id="flights-board-title">${ICO.plane}Табло вылетов · ${esc(flightBoardScopeLabel())}</h2>
+              <div class="muted" id="flights-board-meta" style="font-size:12.5px">${esc(renderFlightsBoardMetaText())}</div>
             </div>
-            <input id="f-search" type="text" class="input" value="${esc(state.flightSearch || '')}" placeholder="Рейс, город или дата…" style="max-width:210px; padding:7px 11px; font-size:13px">
+            <input id="f-search" type="text" class="input" value="${esc(state.flightSearch || '')}" placeholder="Рейс или аэропорт…" style="max-width:210px; padding:7px 11px; font-size:13px">
           </div>
+
+          <div class="cal-panel" id="flights-calendar-box">
+            ${renderFlightCalendarInner()}
+          </div>
+
           <div class="filter-tabs" style="align-self:flex-start">
             <button type="button" class="filter-tab ${state.flightStatusFilter === 'all' ? 'active' : ''}" data-fstatus="all">Все</button>
-            <button type="button" class="filter-tab ${state.flightStatusFilter === 'delayed' ? 'active' : ''}" data-fstatus="delayed">Задержанные (${delayedCount})</button>
+            <button type="button" class="filter-tab ${state.flightStatusFilter === 'delayed' ? 'active' : ''}" data-fstatus="delayed">Задержанные</button>
             <button type="button" class="filter-tab ${state.flightStatusFilter === 'scheduled' ? 'active' : ''}" data-fstatus="scheduled">По расписанию</button>
           </div>
-          <div class="stack" style="gap:10px; max-height:560px; overflow:auto">
-            ${(() => {
-              const q = (state.flightSearch || '').trim().toUpperCase();
-              const filtered = state.flights.filter(fl => {
-                if (state.flightStatusFilter === 'delayed' && !(fl.delay_minutes > 0)) return false;
-                if (state.flightStatusFilter === 'scheduled' && fl.delay_minutes > 0) return false;
-                if (!q) return true;
-                return fl.flight_number.toUpperCase().includes(q)
-                  || fl.origin.toUpperCase().includes(q)
-                  || fl.destination.toUpperCase().includes(q)
-                  || (fl.flight_date || '').toUpperCase().includes(q);
-              });
-              if (!filtered.length) {
-                return '<div class="muted" style="font-size:13px; padding:16px 4px">Подходящих рейсов пока нет.</div>';
-              }
-              return filtered.slice(0, 200).map(fl => {
-                const cnt = fl.cases_count || state.cases.filter(c => c.flight_number === fl.flight_number).length;
-                return `
-                  <button type="button" class="row-card clickable ${f && fl.id === f.id ? 'selected' : ''}" data-flight="${esc(fl.id)}">
-                    <div>
-                      <div style="display:flex; align-items:center; gap:8px">
-                        <strong class="mono" style="font-size:15px">${esc(fl.flight_number)}</strong>
-                        <span style="font-weight:700">${esc(fl.origin)} → ${esc(fl.destination)}</span>
-                        <span class="muted mono" style="font-size:11.5px">${esc(fl.flight_date || RULES.flight_date)}</span>
-                      </div>
-                      <div class="muted" style="font-size:12.5px; margin-top:2px">
-                        План ${esc(fl.scheduled_time)}${fl.actual_time ? ` → Факт ${esc(fl.actual_time)}${fl.next_day ? ' (+1д)' : ''}` : ''} · обращений: ${cnt}
-                      </div>
-                    </div>
-                    <span class="pill ${fl.delay_minutes > 0 ? 'pill-sky' : 'pill-ok'}">${fl.delay_minutes > 0 ? fmtDur(fl.delay_minutes) : 'Вовремя'}</span>
-                  </button>
-                `;
-              }).join('');
-            })()}
+
+          <div id="flights-board-results">
+            ${renderFlightsBoardResultsInner()}
           </div>
         </section>
 
-        <!-- RIGHT: Delay Editor & Impact Matrix -->
-        <div class="stack">
-          ${f ? `
-          <section class="card">
-            <div class="card-head">
-              <div>
-                <h2 class="card-title">${isAirline ? 'Управление рейсом' : 'Сведения о рейсе'} ${esc(f.flight_number)}</h2>
-                <div class="muted" style="font-size:12.5px">${esc(f.origin_city)} → ${esc(f.dest_city)} · ${esc(f.flight_date || '')} · план ${esc(f.scheduled_time)} МСК</div>
-              </div>
-              <span class="pill pill-ice">${isNight(f.scheduled_time) ? 'Ночной порог 6 ч' : 'Дневной порог 8 ч'}</span>
-            </div>
-
-            ${isAirline ? `
-              <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; align-items:end">
-                <div class="field">
-                  <label for="f-time">Фактический вылет (МСК)</label>
-                  <input id="f-time" type="time" class="input mono" value="${esc(state.delayTimeDraft)}" style="font-size:17px; font-weight:700">
-                </div>
-                <label style="display:flex; align-items:center; gap:8px; padding-bottom:12px; font-size:13.5px; font-weight:600; cursor:pointer">
-                  <input type="checkbox" id="f-next" ${state.delayNextDayDraft ? 'checked' : ''}>
-                  <span>Вылет на следующие сутки (+1 д)</span>
-                </label>
-              </div>
-
-              <div class="field">
-                <label for="f-comment">Причина / комментарий в журнал</label>
-                <input id="f-comment" type="text" class="input" value="${esc(state.delayCommentDraft)}" placeholder="Например: резервный борт подан раньше">
-              </div>
-
-              <div id="delay-impact-box">${renderDelayImpact(f, diff, valid)}</div>
-
-              <button type="button" class="btn btn-orange" id="btn-apply-delay" ${!valid ? 'disabled' : ''}>Применить и пересчитать права</button>
-            ` : `
-              <div class="stack" style="gap:10px">
-                <div class="row-card">
-                  <span>Статус вылета</span>
-                  <strong class="mono">${f.delay_minutes > 0 ? `Задержка ${fmtDur(f.delay_minutes)} (факт ${esc(f.actual_time || '—')} МСК)` : 'По расписанию'}</strong>
-                </div>
-                <div class="muted" style="font-size:13px">Ввод и изменение задержки рейса доступны только сотруднику авиакомпании.</div>
-              </div>
-            `}
-          </section>
-
-          <section class="card" id="flight-pax-card">
-            ${renderFlightPassengersInner(f)}
-          </section>
-          ` : `
-          <section class="card soft">
-            <h2 class="card-title">Нет ближайших рейсов</h2>
-            <div class="muted" style="font-size:13.5px">В ближайшие 2 дня (48 часов) рейсов пока не поступало. Расписание загружается автоматически из системы регистрации рейсов.</div>
-          </section>
-          `}
+        <!-- RIGHT: Delay Editor & Passengers Panel -->
+        <div class="stack" id="flight-detail-col">
+          ${renderFlightDetailColInner()}
         </div>
       </div>
     `;
@@ -3441,6 +4196,7 @@
   /* ----- JOURNAL TAB (/airline/journal & /admin/journal) ----- */
   function renderJournalTab() {
     const flSet = new Set(state.journal.map(j => j.flight).filter(Boolean));
+    state.overviewFlights.slice(0, 15).forEach(f => flSet.add(f.flight_number));
     state.flights.slice(0, 15).forEach(f => flSet.add(f.flight_number));
     const fls = ['ALL', ...Array.from(flSet)];
     const rows = state.journal.filter(j => {
@@ -3749,65 +4505,163 @@
     });
   }
 
-  function bindStaffApp(app) {
-    app.querySelector('#btn-staff-logout')?.addEventListener('click', logoutStaff);
-    app.querySelector('#btn-open-emulators')?.addEventListener('click', openEmulators);
-    app.querySelector('#btn-ov-refresh')?.addEventListener('click', async () => { await syncStaffData(); toast('Данные обновлены', 'ok'); });
-    app.querySelector('#btn-passes-refresh')?.addEventListener('click', async () => { await syncStaffData(); toast('Список регистраций обновлён', 'ok'); });
-
-    app.querySelector('#p-admin-search')?.addEventListener('input', e => {
-      state.passSearch = e.target.value;
-      const pos = e.target.selectionStart;
-      render();
-      const inp = document.getElementById('p-admin-search');
-      if (inp) { inp.focus(); inp.setSelectionRange(pos, pos); }
-    });
-
-    app.querySelectorAll('[data-copy-pnr]').forEach(b => b.addEventListener('click', async () => {
+  function bindAdminPassesEvents(scope) {
+    if (!scope) return;
+    scope.querySelectorAll('[data-copy-pnr]').forEach(b => b.addEventListener('click', async () => {
       const pnr = b.dataset.copyPnr || '';
       const ok = await copyToClipboard(pnr);
       if (ok) toast(`Код брони скопирован: ${pnr}`, 'ok');
       else toast('Не удалось скопировать код брони', 'err');
     }));
-
-    app.querySelectorAll('[data-copy-surname]').forEach(b => b.addEventListener('click', async () => {
+    scope.querySelectorAll('[data-copy-surname]').forEach(b => b.addEventListener('click', async () => {
       const surname = b.dataset.copySurname || '';
       const ok = await copyToClipboard(surname);
       if (ok) toast(`Фамилия скопирована: ${surname}`, 'ok');
       else toast('Не удалось скопировать фамилию', 'err');
     }));
-
-    app.querySelectorAll('[data-pass-barcode]').forEach(b => b.addEventListener('click', () => {
+    scope.querySelectorAll('[data-pass-barcode]').forEach(b => b.addEventListener('click', () => {
       const key = b.dataset.passBarcode;
       const list = state.adminPasses || [];
       const found = list.find((p, idx) => `${p.id ?? idx}` === key);
       if (found) openBarcodeForPassenger(found, null);
     }));
+    scope.querySelector('#btn-passes-more')?.addEventListener('click', () => {
+      loadAdminPasses({ append: true });
+    });
+  }
 
-    // Flight passengers panel (delegated so copy chips work cleanly without double-binding)
-    const paxCard = app.querySelector('#flight-pax-card');
-    if (paxCard) {
-      paxCard.querySelector('#f-pax-search')?.addEventListener('input', e => {
-        state.flightPaxSearch = e.target.value;
-        const pos = e.target.selectionStart;
-        paxCard.innerHTML = renderFlightPassengersInner(getFlightId(state.selectedFlightId));
-        bindFlightPassengersEvents(paxCard);
-        const inp = document.getElementById('f-pax-search');
-        if (inp) { inp.focus(); inp.setSelectionRange(pos, pos); }
+  function bindCalendarEvents(scope) {
+    if (!scope) return;
+    scope.querySelectorAll('[data-fquick]').forEach(b => b.addEventListener('click', () => {
+      const mode = b.dataset.fquick;
+      const today = getMskTodayISO();
+      state.flightDateMode = mode;
+      if (mode === '48h') {
+        state.flightSelectedDate = null;
+        state.flightCalendarMonth = monthKeyFromISO(today);
+      } else if (mode === 'today') {
+        state.flightSelectedDate = today;
+        state.flightCalendarMonth = monthKeyFromISO(today);
+      } else if (mode === 'tomorrow') {
+        const tmr = addDaysISO(today, 1);
+        state.flightSelectedDate = tmr;
+        state.flightCalendarMonth = monthKeyFromISO(tmr);
+      }
+      updateCalendarDom();
+      loadFlightsPage({ reset: true });
+    }));
+    scope.querySelectorAll('[data-cal-date]').forEach(b => b.addEventListener('click', () => {
+      const iso = b.dataset.calDate;
+      if (!iso) return;
+      const today = getMskTodayISO();
+      const tomorrow = addDaysISO(today, 1);
+      state.flightSelectedDate = iso;
+      if (iso === today) state.flightDateMode = 'today';
+      else if (iso === tomorrow) state.flightDateMode = 'tomorrow';
+      else state.flightDateMode = 'date';
+      updateCalendarDom();
+      loadFlightsPage({ reset: true });
+    }));
+    scope.querySelector('#btn-cal-prev')?.addEventListener('click', () => {
+      state.flightCalendarMonth = shiftMonthKey(state.flightCalendarMonth || monthKeyFromISO(getMskTodayISO()), -1);
+      updateCalendarDom();
+    });
+    scope.querySelector('#btn-cal-next')?.addEventListener('click', () => {
+      state.flightCalendarMonth = shiftMonthKey(state.flightCalendarMonth || monthKeyFromISO(getMskTodayISO()), 1);
+      updateCalendarDom();
+    });
+    scope.querySelector('#btn-cal-toggle')?.addEventListener('click', () => {
+      state.flightCalendarOpen = !state.flightCalendarOpen;
+      updateCalendarDom();
+    });
+  }
+
+  function bindFlightsListEvents(scope) {
+    if (!scope) return;
+    scope.querySelectorAll('[data-flight]').forEach(b => b.addEventListener('click', () => {
+      const nextId = b.dataset.flight;
+      state.selectedFlightId = nextId;
+      state.flightPaxSearch = '';
+      state.flightPaxError = null;
+      const fl = getFlightId(nextId);
+      if (fl) {
+        state.delayTimeDraft = fl.actual_time || fl.scheduled_time;
+        state.delayNextDayDraft = !!fl.next_day;
+      }
+      scope.querySelectorAll('[data-flight]').forEach(btn => {
+        btn.classList.toggle('selected', btn.dataset.flight === nextId);
       });
-      paxCard.querySelectorAll('[data-flight-pax-barcode]').forEach(b => b.addEventListener('click', () => {
-        const fl = getFlightId(state.selectedFlightId);
-        if (!fl) return;
-        const allPax = state.flightPassengers[fl.id] || [];
-        const q = (state.flightPaxSearch || '').trim().toUpperCase();
-        const filtered = allPax.filter(p => {
-          if (!q) return true;
-          return [p.full_name, p.surname, p.given_name, p.pnr, p.seat, p.phone].filter(Boolean).join(' ').toUpperCase().includes(q);
-        });
-        const pax = filtered[Number(b.dataset.flightPaxBarcode)];
-        if (pax) openBarcodeForPassenger(pax, fl);
-      }));
-    }
+      updateFlightDetailDom();
+      loadFlightPassengers(nextId);
+    }));
+    scope.querySelector('#btn-flights-more')?.addEventListener('click', () => {
+      loadFlightsPage({ append: true });
+    });
+  }
+
+  function bindFlightDetailEvents(scope) {
+    if (!scope) return;
+    const paxCard = scope.querySelector('#flight-pax-card');
+    if (paxCard) bindFlightPassengersEvents(paxCard);
+
+    const refreshImpact = () => {
+      const fl = getFlightId(state.selectedFlightId);
+      if (!fl) return;
+      const diff = calcDelay(fl.scheduled_time, state.delayTimeDraft, state.delayNextDayDraft);
+      const valid = diff !== null && diff >= 0;
+      const box = scope.querySelector('#delay-impact-box');
+      const btn = scope.querySelector('#btn-apply-delay');
+      if (box) box.innerHTML = renderDelayImpact(fl, diff, valid);
+      if (btn) btn.disabled = !valid;
+    };
+
+    scope.querySelector('#f-time')?.addEventListener('input', e => { state.delayTimeDraft = e.target.value; refreshImpact(); });
+    scope.querySelector('#f-next')?.addEventListener('change', e => { state.delayNextDayDraft = e.target.checked; refreshImpact(); });
+    scope.querySelector('#f-comment')?.addEventListener('input', e => { state.delayCommentDraft = e.target.value; });
+    scope.querySelector('#btn-apply-delay')?.addEventListener('click', () => applyDelay(state.selectedFlightId, state.delayTimeDraft, state.delayNextDayDraft, state.delayCommentDraft));
+  }
+
+  function bindStaffApp(app) {
+    app.querySelector('#btn-staff-logout')?.addEventListener('click', logoutStaff);
+    app.querySelector('#btn-open-emulators')?.addEventListener('click', openEmulators);
+    app.querySelector('#btn-ov-refresh')?.addEventListener('click', async () => { await syncStaffData(); toast('Данные обновлены', 'ok'); });
+    app.querySelector('#btn-passes-refresh')?.addEventListener('click', async () => {
+      await loadAdminPasses({ reset: true, queryOverride: state.activeTab === 'passes' ? undefined : '' });
+      toast('Список регистраций обновлён', 'ok');
+    });
+
+    app.querySelector('#p-admin-search')?.addEventListener('input', e => {
+      state.passSearch = e.target.value;
+      clearTimeout(passSearchTimer);
+      passSearchTimer = setTimeout(() => {
+        loadAdminPasses({ reset: true });
+      }, 300);
+    });
+
+    bindAdminPassesEvents(app.querySelector('#passes-table-zone'));
+
+    // Flights board (/airline & /admin/flights)
+    bindCalendarEvents(app.querySelector('#flights-calendar-box'));
+    bindFlightsListEvents(app.querySelector('#flights-board-results'));
+    bindFlightDetailEvents(app.querySelector('#flight-detail-col'));
+
+    app.querySelectorAll('[data-fstatus]').forEach(b => b.addEventListener('click', () => {
+      const nextStatus = b.dataset.fstatus;
+      if (nextStatus === state.flightStatusFilter) return;
+      state.flightStatusFilter = nextStatus;
+      app.querySelectorAll('[data-fstatus]').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.fstatus === nextStatus);
+      });
+      loadFlightsPage({ reset: true });
+    }));
+
+    app.querySelector('#f-search')?.addEventListener('input', e => {
+      state.flightSearch = e.target.value;
+      clearTimeout(flightSearchTimer);
+      flightSearchTimer = setTimeout(() => {
+        loadFlightsPage({ reset: true });
+      }, 300);
+    });
 
     // Admin barcode generator (/admin/barcodes)
     app.querySelector('#bc-pax-search')?.addEventListener('input', e => {
@@ -3848,48 +4702,6 @@
       else toast('Не удалось скопировать BCBP', 'err');
     });
     bindBarcodePreviewActions(app.querySelector('#bc-preview-card'));
-
-    app.querySelectorAll('[data-fstatus]').forEach(b => b.addEventListener('click', () => {
-      state.flightStatusFilter = b.dataset.fstatus;
-      render();
-    }));
-
-    app.querySelector('#f-search')?.addEventListener('input', e => {
-      state.flightSearch = e.target.value;
-      const pos = e.target.selectionStart;
-      render();
-      const inp = document.getElementById('f-search');
-      if (inp) { inp.focus(); inp.setSelectionRange(pos, pos); }
-    });
-
-    app.querySelectorAll('[data-flight]').forEach(b => b.addEventListener('click', () => {
-      state.selectedFlightId = b.dataset.flight;
-      state.flightPaxSearch = '';
-      state.flightPaxError = null;
-      const fl = getFlightId(state.selectedFlightId);
-      if (fl) {
-        state.delayTimeDraft = fl.actual_time || fl.scheduled_time;
-        state.delayNextDayDraft = !!fl.next_day;
-      }
-      render();
-      loadFlightPassengers(state.selectedFlightId);
-    }));
-
-    const refreshImpact = () => {
-      const fl = getFlightId(state.selectedFlightId);
-      if (!fl) return;
-      const diff = calcDelay(fl.scheduled_time, state.delayTimeDraft, state.delayNextDayDraft);
-      const valid = diff !== null && diff >= 0;
-      const box = app.querySelector('#delay-impact-box');
-      const btn = app.querySelector('#btn-apply-delay');
-      if (box) box.innerHTML = renderDelayImpact(fl, diff, valid);
-      if (btn) btn.disabled = !valid;
-    };
-
-    app.querySelector('#f-time')?.addEventListener('input', e => { state.delayTimeDraft = e.target.value; refreshImpact(); });
-    app.querySelector('#f-next')?.addEventListener('change', e => { state.delayNextDayDraft = e.target.checked; refreshImpact(); });
-    app.querySelector('#f-comment')?.addEventListener('input', e => { state.delayCommentDraft = e.target.value; });
-    app.querySelector('#btn-apply-delay')?.addEventListener('click', () => applyDelay(state.selectedFlightId, state.delayTimeDraft, state.delayNextDayDraft, state.delayCommentDraft));
 
     app.querySelectorAll('[data-jcat]').forEach(b => b.addEventListener('click', () => { state.journalCatFilter = b.dataset.jcat; render(); }));
     app.querySelector('#j-flight')?.addEventListener('change', e => { state.journalFlightFilter = e.target.value; render(); });

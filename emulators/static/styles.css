@@ -923,7 +923,7 @@ tbody tr:hover { background: #FAFBFD; }
 /* KPI Grid */
 .dcs-kpi-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
   margin-bottom: 16px;
 }
@@ -1305,12 +1305,19 @@ tbody tr:hover { background: #FAFBFD; }
   white-space: nowrap;
 }
 
-.dcs-bucket-pill.is-near {
+.dcs-bucket-pill.is-near,
+.dcs-bucket-pill.is-today {
   background: var(--ice);
   color: var(--sky-hover);
 }
 
-.dcs-bucket-pill.is-future {
+.dcs-bucket-pill.is-tomorrow {
+  background: #EEF2FF;
+  color: #4338CA;
+}
+
+.dcs-bucket-pill.is-future,
+.dcs-bucket-pill.is-week {
   background: #F1F5F9;
   color: #475569;
 }
@@ -1330,14 +1337,20 @@ tbody tr:hover { background: #FAFBFD; }
   overflow: hidden;
 }
 
-.dcs-flight-bar-fill {
+.dcs-flight-bar-fill,
+.dcs-flight-bar-fill.is-today {
   height: 100%;
   border-radius: 999px;
   background: var(--sky);
   transition: width 0.35s ease;
 }
 
-.dcs-flight-bar-fill.is-future {
+.dcs-flight-bar-fill.is-tomorrow {
+  background: #6366F1;
+}
+
+.dcs-flight-bar-fill.is-future,
+.dcs-flight-bar-fill.is-week {
   background: #94A3B8;
 }
 
@@ -1446,6 +1459,38 @@ tbody tr:hover { background: #FAFBFD; }
   font-family: var(--font-mono);
   font-size: 10.5px;
   color: var(--muted);
+}
+
+.dcs-burst-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.dcs-burst-input {
+  width: 112px;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--navy);
+  font-size: 13.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.dcs-burst-btn {
+  height: 36px;
+  padding: 0 16px;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.dcs-burst-btn:disabled {
+  opacity: 0.65;
+  cursor: wait;
 }
 
 @media (max-width: 1060px) {
