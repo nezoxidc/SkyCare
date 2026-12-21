@@ -164,6 +164,20 @@
       }
       if (s.last_response && s.running) showOut(s.last_response);
     } catch {}
+    try {
+      const rs = await req(`${EMU_BASE}/api/dcs/rolling/status`);
+      const s4 = $('step4-badge');
+      const rInfo = $('rolling-pool-info');
+      if (s4) {
+        s4.textContent = rs.running ? `Активен (${rs.avg_target_fill_pct}% посадка)` : (rs.sent_total > 0 ? 'Остановлен' : 'Готов');
+        s4.className = 'badge ' + (rs.running ? 'badge-ok' : 'badge-muted');
+      }
+      if (rInfo && (rs.running || rs.sent_total > 0 || rs.busy_passengers > 0)) {
+        rInfo.textContent =
+          `Пул: ${rs.pool_size} · в рейсах: ${rs.busy_passengers} · свободно: ${rs.free_passengers} · переиспользовано: ${rs.recycled_total} · ` +
+          `рейсов в окне: ${rs.active_flights} · отправлено: ${rs.sent_total} (принято: ${rs.accepted}, ошибки: ${rs.errors})`;
+      }
+    } catch {}
     await refreshBackendSnapshot();
   }
 
@@ -389,6 +403,42 @@
       await refreshDcs();
     } catch (e) {
       showBanner('err', e.message);
+      showOut({ error: e.message });
+    }
+  });
+
+  $('btn-roll-start')?.addEventListener('click', async () => {
+    const c = cfg();
+    const payload = {
+      target_url: c.target_url,
+      api_key: c.api_key,
+      pool_size: Math.max(100, Math.min(200000, parseInt($('roll-pool')?.value || '30000', 10) || 30000)),
+      flights_per_day: 100,
+      horizon_hours: 48,
+      checkin_open_hours: Math.max(1, Math.min(48, parseInt($('roll-open')?.value || '36', 10) || 36)),
+      target_load_pct: Math.max(10, Math.min(100, parseInt($('roll-load')?.value || '92', 10) || 92)),
+      cooldown_minutes: Math.max(0, Math.min(1440, parseInt($('roll-cooldown')?.value || '120', 10) || 120)),
+      interval_sec: Math.max(0.05, Math.min(60, parseFloat($('roll-interval')?.value || '0.5') || 0.5)),
+      batch_size: Math.max(1, Math.min(50, parseInt($('roll-batch')?.value || '5', 10) || 5)),
+    };
+    showBanner('warn', `Запуск скользящего пула (${payload.pool_size} уникальных пассажиров)…`);
+    try {
+      const res = await req(`${EMU_BASE}/api/dcs/rolling/start`, payload);
+      showOut(res);
+      showBanner('ok', `Скользящий пул запущен (свободно: ${res.free_passengers} из ${res.pool_size})`);
+      await refreshDcs();
+    } catch (e) {
+      showBanner('err', e.message);
+      showOut({ error: e.message });
+    }
+  });
+
+  $('btn-roll-stop')?.addEventListener('click', async () => {
+    try {
+      showOut(await req(`${EMU_BASE}/api/dcs/rolling/stop`, {}));
+      showBanner('warn', 'Скользящий пул остановлен');
+      await refreshDcs();
+    } catch (e) {
       showOut({ error: e.message });
     }
   });

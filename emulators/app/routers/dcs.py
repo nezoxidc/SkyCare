@@ -16,6 +16,17 @@ from fastapi import APIRouter
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
+from app.rolling_pool import (
+    DEFAULT_CHECKIN_OPEN_HOURS,
+    DEFAULT_COOLDOWN_MINUTES,
+    DEFAULT_FLIGHTS_PER_DAY,
+    DEFAULT_HORIZON_HOURS,
+    DEFAULT_POOL_SIZE,
+    DEFAULT_TARGET_LOAD_PCT,
+    RollingPoolManager,
+    rolling_worker,
+    run_rolling_tick,
+)
 from app.store import DomainError
 from app.time_utils import now_msk_naive, parse_msk_naive
 
@@ -258,6 +269,20 @@ class DcsStreamState:
 
 
 dcs_state = DcsStreamState()
+rolling_pool = RollingPoolManager(GEN_DIR)
+
+
+class RollingStartRequest(BaseModel):
+    target_url: str = Field(default_factory=lambda: DEFAULT_BACKEND_URL)
+    api_key: str = Field(default_factory=lambda: DEFAULT_API_KEY)
+    pool_size: int = Field(default=DEFAULT_POOL_SIZE, ge=100, le=200_000)
+    flights_per_day: int = Field(default=DEFAULT_FLIGHTS_PER_DAY, ge=1, le=300)
+    horizon_hours: int = Field(default=DEFAULT_HORIZON_HOURS, ge=6, le=72)
+    checkin_open_hours: int = Field(default=DEFAULT_CHECKIN_OPEN_HOURS, ge=1, le=72)
+    target_load_pct: int = Field(default=DEFAULT_TARGET_LOAD_PCT, ge=10, le=100)
+    cooldown_minutes: int = Field(default=DEFAULT_COOLDOWN_MINUTES, ge=0, le=1440)
+    interval_sec: float = Field(default=0.5, ge=0.05, le=60.0)
+    batch_size: int = Field(default=5, ge=1, le=50)
 
 
 async def _post_checkin(client: httpx.AsyncClient, target_url: str, api_key: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -540,3 +565,56 @@ async def load_test(req: LoadTestRequest) -> dict[str, Any]:
             "p99": round(latencies[int(n * 0.99)], 2) if n else 0,
         },
     }
+
+
+@router.get("/rolling/status", summary="Статус скользящего пула пассажиров (30 000 уникальных с повторным использованием улетевших)")
+def rolling_status() -> dict[str, Any]:
+    return rolling_pool.snapshot()
+
+
+@router.post("/rolling/start", summary="Запустить бесперебойный скользящий поток рейсов и регистраций")
+async def rolling_start(req: RollingStartRequest) -> dict[str, Any]:
+    if rolling_pool.running:
+        return {"status": "already_running", **rolling_pool.snapshot()}
+    rolling_pool.target_url = _resolve_target_url(req.target_url)
+    rolling_pool.api_key = _resolve_api_key(req.api_key)
+    rolling_pool.pool_size = req.pool_size
+    rolling_pool.flights_per_day = req.flights_per_day
+    rolling_pool.horizon_hours = req.horizon_hours
+    rolling_pool.checkin_open_hours = min(req.checkin_open_hours, req.horizon_hours)
+    rolling_pool.target_load_pct = req.target_load_pct
+    rolling_pool.cooldown_minutes = req.cooldown_minutes
+    rolling_pool.interval_sec = req.interval_sec
+    rolling_pool.batch_size = req.batch_size
+    rolling_pool.gen_dir = GEN_DIR
+    await asyncio.to_thread(rolling_pool.ensure_pool, req.pool_size)
+    rolling_pool.running = True
+    rolling_pool.task = asyncio.create_task(rolling_worker(rolling_pool))
+    return {"status": "started", **rolling_pool.snapshot()}
+
+
+@router.post("/rolling/stop", summary="Остановить скользящий поток пассажиров")
+async def rolling_stop() -> dict[str, Any]:
+    rolling_pool.running = False
+    if rolling_pool.task and not rolling_pool.task.done():
+        rolling_pool.task.cancel()
+    rolling_pool.save_state(force=True)
+    return {"status": "stopped", **rolling_pool.snapshot()}
+
+
+@router.post("/rolling/tick", summary="Выполнить один шаг скользящего пула (дозагрузка рейсов + возврат улетевших + отправка пачки)")
+async def rolling_tick(req: RollingStartRequest | None = None) -> dict[str, Any]:
+    if req is not None:
+        rolling_pool.target_url = _resolve_target_url(req.target_url)
+        rolling_pool.api_key = _resolve_api_key(req.api_key)
+        rolling_pool.pool_size = req.pool_size
+        rolling_pool.flights_per_day = req.flights_per_day
+        rolling_pool.horizon_hours = req.horizon_hours
+        rolling_pool.checkin_open_hours = min(req.checkin_open_hours, req.horizon_hours)
+        rolling_pool.target_load_pct = req.target_load_pct
+        rolling_pool.cooldown_minutes = req.cooldown_minutes
+        rolling_pool.batch_size = req.batch_size
+    rolling_pool.gen_dir = GEN_DIR
+    async with httpx.AsyncClient(timeout=20.0, trust_env=False) as client:
+        res = await run_rolling_tick(rolling_pool, client)
+    return {**res, "state": rolling_pool.snapshot()}
