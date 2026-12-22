@@ -1,11 +1,10 @@
+
 Project SkyCare {
   database_type: 'PostgreSQL'
-  Note: 'SkyCare: 10 однословных таблиц в 2 группах — dictionaries (справочники и ресурсы) и data (операционные данные).'
+  Note: 'SkyCare: 9 таблиц — справочники и операционные данные.'
 }
 
-// ============================================================================
-// 1. СПРАВОЧНИКИ И РЕСУРСЫ (dictionaries)
-// ============================================================================
+// 1. СПРАВОЧНИКИ И РЕСУРСЫ
 
 Table airlines [headercolor: #1D4ED8] {
   id bigserial [pk, increment]
@@ -20,7 +19,7 @@ Table airports [headercolor: #1D4ED8] {
   iata_code varchar(3) [not null, unique]
   name varchar(200) [not null]
   city varchar(120) [not null]
-  timezone varchar(64) [not null, default: 'Europe/Moscow', note: 'Для расчёта ФАП-82 (ночь 6ч / день 8ч)']
+  timezone varchar(64) [not null, default: 'Europe/Moscow']
 }
 
 Table users [headercolor: #1D4ED8] {
@@ -35,6 +34,7 @@ Table users [headercolor: #1D4ED8] {
 
 Table hotels [headercolor: #1D4ED8] {
   id bigserial [pk, increment]
+  pass_id bigint [not null]
   name varchar(200) [not null]
   address varchar(300) [not null]
   city varchar(120) [not null]
@@ -43,28 +43,18 @@ Table hotels [headercolor: #1D4ED8] {
   contact_phone varchar(40)
   contact_email varchar(160)
   partner_name varchar(200)
+  hotel_check_in date [not null]
+  hotel_check_out date [not null]
+  hotel_status varchar(24) [not null, default: 'booked',
+    note: 'booked | checked_in | checked_out | cancelled']
 
   Indexes {
-    (name, city) [unique]
+    (name, city)
+    (pass_id)
   }
 }
 
-Table cells [headercolor: #1D4ED8] {
-  id bigserial [pk, increment]
-  cell_number varchar(32) [not null]
-  airport_iata varchar(3)
-  location varchar(200) [not null]
-  max_weight_kg numeric(6,2) [not null, default: 30.00]
-  status varchar(24) [not null, default: 'available', note: 'available | occupied | maintenance']
-
-  Indexes {
-    (location, cell_number) [unique]
-  }
-}
-
-// ============================================================================
-// 2. ОПЕРАЦИОННЫЕ ДАННЫЕ (data)
-// ============================================================================
+// 2. ОПЕРАЦИОННЫЕ ДАННЫЕ
 
 Table flights [headercolor: #0F766E] {
   id bigserial [pk, increment]
@@ -73,8 +63,9 @@ Table flights [headercolor: #0F766E] {
   departure_airport_id bigint [not null]
   arrival_airport_id bigint [not null]
   scheduled_departure timestamptz [not null]
-  actual_departure timestamptz [note: 'Обновляется триггером из delays']
-  status varchar(24) [not null, default: 'scheduled', note: 'scheduled | delayed | departed | cancelled']
+  actual_departure timestamptz
+  status varchar(24) [not null, default: 'scheduled',
+    note: 'scheduled | delayed | departed | cancelled']
 
   Indexes {
     (flight_number, scheduled_departure) [unique]
@@ -96,36 +87,15 @@ Table delays [headercolor: #0F766E] {
   }
 }
 
-Table transfers [headercolor: #0F766E] {
-  id bigserial [pk, increment]
-  airport_iata varchar(3)
-  direction varchar(20) [not null, default: 'to_hotel', note: 'to_hotel | to_airport']
-  departure_location varchar(200) [not null]
-  arrival_location varchar(200) [not null]
-  departure_time timestamptz [not null]
-  vehicle_number varchar(32)
-  capacity integer [not null, default: 18]
-  status varchar(24) [not null, default: 'scheduled', note: 'scheduled | boarding | departed | completed | cancelled']
-}
-
 Table passes [headercolor: #0F766E] {
   id bigserial [pk, increment]
   flight_id bigint [not null]
-  event_id varchar(80) [unique, note: 'Ключ идемпотентности DCS (защита от дублей 409)']
   pnr varchar(16) [not null]
   full_name varchar(255) [not null]
-  phone varchar(40) [note: 'Телефон из посадочного (для SMS)']
+  phone varchar(40)
   seat_number varchar(16)
   barcode varchar(160)
   scanned_at timestamptz
-
-  transfer_id bigint
-  transfer_status varchar(24) [note: 'assigned | boarded | completed | cancelled']
-
-  hotel_id bigint
-  hotel_check_in date
-  hotel_check_out date
-  hotel_status varchar(24) [note: 'booked | checked_in | checked_out | cancelled']
 
   Indexes {
     (flight_id, pnr, full_name) [unique]
@@ -138,31 +108,49 @@ Table baggage [headercolor: #0F766E] {
   pass_id bigint [not null]
   tag_number varchar(64) [not null, unique]
   weight_kg numeric(6,2)
-  baggage_type varchar(24) [not null, default: 'checked', note: 'checked | carry_on | oversized']
-  status varchar(24) [not null, default: 'registered', note: 'registered | loaded | offloaded | claimed | lost']
-
-  cell_id bigint
+  baggage_type varchar(24) [not null, default: 'checked',
+    note: 'checked | carry_on | oversized']
+  status varchar(24) [not null, default: 'registered',
+    note: 'registered | loaded | offloaded | claimed | lost']
   checked_in_at timestamptz
   checked_out_at timestamptz
-  storage_status varchar(24) [not null, default: 'not_stored', note: 'not_stored | stored | returned']
+  storage_status varchar(24) [not null, default: 'not_stored',
+    note: 'not_stored | stored | returned']
 
   Indexes {
     (pass_id)
   }
 }
 
-// ============================================================================
-// ГРУППЫ И СВЯЗИ
-// ============================================================================
+Table transfers [headercolor: #0F766E] {
+  id bigserial [pk, increment]
+  pass_id bigint [not null]
+  airport_iata varchar(3)
+  direction varchar(20) [not null, default: 'to_hotel',
+    note: 'to_hotel | to_airport']
+  departure_location varchar(200) [not null]
+  arrival_location varchar(200) [not null]
+  departure_time timestamptz [not null]
+  vehicle_number varchar(32)
+  capacity integer [not null, default: 18]
+  status varchar(24) [not null, default: 'scheduled',
+    note: 'scheduled | boarding | departed | completed | cancelled']
+  transfer_status varchar(24) [not null, default: 'assigned',
+    note: 'assigned | boarded | completed | cancelled']
+
+  Indexes {
+    (pass_id)
+  }
+}
+
+// 3. ГРУППЫ
 
 TableGroup dictionaries [color: #3B82F6] {
   airlines
   airports
   users
   hotels
-  cells
 }
-
 TableGroup data [color: #14B8A6] {
   flights
   delays
@@ -170,6 +158,8 @@ TableGroup data [color: #14B8A6] {
   transfers
   baggage
 }
+
+// 4. СВЯЗИ
 
 Ref: users.airline_id > airlines.id [delete: set null]
 
@@ -181,8 +171,9 @@ Ref: delays.flight_id > flights.id [delete: cascade]
 Ref: delays.recorded_by > users.id [delete: set null]
 
 Ref: passes.flight_id > flights.id [delete: cascade]
-Ref: passes.transfer_id > transfers.id [delete: set null]
-Ref: passes.hotel_id > hotels.id [delete: set null]
 
 Ref: baggage.pass_id > passes.id [delete: cascade]
-Ref: baggage.cell_id > cells.id [delete: set null]
+
+Ref: transfers.pass_id > passes.id [delete: cascade]
+
+Ref: hotels.pass_id > passes.id [delete: cascade]

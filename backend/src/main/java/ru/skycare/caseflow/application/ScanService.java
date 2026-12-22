@@ -42,4 +42,28 @@ public class ScanService {
                 : pass.withPhone(dcsPax.phone());
         return query.details(registry.openOrRenew(flight, enriched));
     }
+
+    /** Вход пассажира в личный кабинет по коду бронирования (PNR) и фамилии. */
+    public CaseDetails scanByBooking(String pnr, String lastName) {
+        DcsPassenger dcsPax = dcs.findCheckedInByBooking(pnr, lastName);
+        String fn = dcsPax.flightNumber() == null ? "" : dcsPax.flightNumber().trim();
+        String carrier = fn.length() >= 2 ? fn.substring(0, 2) : "";
+        Flight flight = flights.findByNumberAndDate(carrier, fn, dcsPax.flightDate())
+                .orElseThrow(() -> new AppException(ErrorCode.FLIGHT_NOT_FOUND,
+                        "Рейс " + fn + " на " + dcsPax.flightDate() + " не найден в системе"));
+        BoardingPass pass = new BoardingPass(
+                dcsPax.surname(),
+                dcsPax.givenName(),
+                dcsPax.pnr(),
+                flight.origin(),
+                flight.destination(),
+                flight.carrier(),
+                flight.flightNumber(),
+                flight.flightDate(),
+                dcsPax.seat(),
+                "Y",
+                "0001",
+                dcsPax.phone());
+        return query.details(registry.openOrReuseActive(flight, pass));
+    }
 }

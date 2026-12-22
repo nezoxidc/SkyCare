@@ -1,5 +1,6 @@
 package ru.skycare.caseflow.domain;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -24,4 +25,7 @@ public interface CaseRepository {
 
     /** Сохраняет изменения существующего обращения (в т. ч. новый токен). */
     void save(Case c);
+
+    /** Удаляет обращения по списку удалённых/вылетевших рейсов и возвращает число удалённых записей. */
+    int deleteByFlightIds(Collection<String> flightIds);
 }

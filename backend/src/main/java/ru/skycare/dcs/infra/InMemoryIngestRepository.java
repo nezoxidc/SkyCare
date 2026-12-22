@@ -10,6 +10,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
+import ru.skycare.common.time.MoscowTime;
 import ru.skycare.dcs.domain.DcsPassenger;
 import ru.skycare.dcs.domain.DcsProvider;
 import ru.skycare.dcs.domain.IngestCheckIn;
@@ -17,8 +18,10 @@ import ru.skycare.dcs.domain.IngestPassenger;
 import ru.skycare.dcs.domain.IngestRepository;
 import ru.skycare.dcs.domain.IngestStats;
 import ru.skycare.dcs.domain.StoredCheckIn;
+import ru.skycare.dcs.domain.StoredCheckInPage;
 import ru.skycare.flight.domain.Flight;
 import ru.skycare.flight.domain.FlightRepository;
+import ru.skycare.flight.domain.FlightStatus;
 
 /** In-memory реализация IngestRepository для изолированных юнит- и мок-тестов без PostgreSQL. */
 public class InMemoryIngestRepository implements IngestRepository {
@@ -62,7 +65,7 @@ public class InMemoryIngestRepository implements IngestRepository {
         }
         Flight f = flightsById.get(flightId);
         long id = passSeq.getAndIncrement();
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = MoscowTime.now();
         StoredCheckIn stored = new StoredCheckIn(
                 id, c.eventId(), flightId, id,
                 norm(f.flightNumber()), f.flightDate(), norm(f.origin()), norm(f.destination()),
@@ -94,6 +97,27 @@ public class InMemoryIngestRepository implements IngestRepository {
     }
 
     @Override
+    public Optional<DcsPassenger> findCheckedInPassengerByBooking(String normalizedPnr, String normalizedLastName) {
+        if (normalizedPnr == null || normalizedPnr.isBlank()
+                || normalizedLastName == null || normalizedLastName.isBlank()) {
+            return Optional.empty();
+        }
+        String np = norm(normalizedPnr);
+        String nl = norm(normalizedLastName);
+        return checkInsById.values().stream()
+                .filter(c -> norm(c.pnr()).equals(np) && matchesSurname(c, nl))
+                .max(Comparator
+                        .comparing((StoredCheckIn c) -> {
+                            Flight f = flightsById.get(c.flightId());
+                            return f != null && f.status() == FlightStatus.DELAYED;
+                        })
+                        .thenComparing(StoredCheckIn::flightDate)
+                        .thenComparingLong(StoredCheckIn::id))
+                .map(c -> new DcsPassenger(c.flightNumber(), c.flightDate(), c.surname(), c.givenName(),
+                        c.pnr(), c.seat(), true, c.provider(), c.phone()));
+    }
+
+    @Override
     public List<DcsPassenger> manifestForFlight(String flightNumber, LocalDate flightDate) {
         String nf = norm(flightNumber);
         return checkInsById.values().stream()
@@ -105,11 +129,38 @@ public class InMemoryIngestRepository implements IngestRepository {
     }
 
     @Override
+    public List<StoredCheckIn> checkInsForFlight(String flightNumber, LocalDate flightDate) {
+        String nf = norm(flightNumber);
+        return checkInsById.values().stream()
+                .filter(c -> c.flightNumber().equals(nf) && c.flightDate().equals(flightDate))
+                .sorted(Comparator.comparing(StoredCheckIn::seat).thenComparingLong(StoredCheckIn::id))
+                .toList();
+    }
+
+    @Override
     public List<StoredCheckIn> latestCheckIns(int limit) {
         return checkInsById.values().stream()
                 .sorted(Comparator.comparingLong(StoredCheckIn::id).reversed())
                 .limit(limit)
                 .toList();
+    }
+
+    @Override
+    public StoredCheckInPage searchCheckIns(String query, int offset, int limit) {
+        int safeOffset = Math.max(0, offset);
+        int safeLimit = Math.max(1, Math.min(limit, 500));
+        String needle = (query == null || query.isBlank()) ? null : query.trim().toUpperCase(Locale.ROOT);
+        List<StoredCheckIn> matching = checkInsById.values().stream()
+                .filter(c -> needle == null || matchesSearchQuery(c, needle))
+                .sorted(Comparator.comparingLong(StoredCheckIn::id).reversed())
+                .toList();
+        long total = matching.size();
+        if (safeOffset >= matching.size()) {
+            return new StoredCheckInPage(List.of(), total, false);
+        }
+        int end = Math.min(matching.size(), safeOffset + safeLimit);
+        List<StoredCheckIn> items = List.copyOf(matching.subList(safeOffset, end));
+        return new StoredCheckInPage(items, total, end < total);
     }
 
     @Override
@@ -131,5 +182,32 @@ public class InMemoryIngestRepository implements IngestRepository {
 
     private static String norm(String s) {
         return s == null ? "" : s.trim().toUpperCase(Locale.ROOT);
+    }
+
+    private static boolean matchesSearchQuery(StoredCheckIn c, String needle) {
+        String fullName = (c.givenName() == null || c.givenName().isBlank())
+                ? norm(c.surname())
+                : (norm(c.surname()) + " " + norm(c.givenName())).trim();
+        return containsUpper(c.pnr(), needle)
+                || fullName.contains(needle)
+                || containsUpper(c.phone(), needle)
+                || containsUpper(c.flightNumber(), needle)
+                || containsUpper(c.seat(), needle)
+                || (c.flightDate() != null && c.flightDate().toString().contains(needle));
+    }
+
+    private static boolean containsUpper(String value, String needle) {
+        return value != null && value.toUpperCase(Locale.ROOT).contains(needle);
+    }
+
+    private static boolean matchesSurname(StoredCheckIn c, String normalizedLastName) {
+        String sur = norm(c.surname());
+        if (sur.equals(normalizedLastName)) return true;
+        if (sur.split("\\s+")[0].equals(normalizedLastName)) return true;
+        if (sur.split("/")[0].equals(normalizedLastName)) return true;
+        String full = (sur + " " + norm(c.givenName())).trim();
+        return full.equals(normalizedLastName)
+                || full.split("\\s+")[0].equals(normalizedLastName)
+                || full.split("/")[0].equals(normalizedLastName);
     }
 }

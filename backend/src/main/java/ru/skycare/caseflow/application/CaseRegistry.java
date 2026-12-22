@@ -50,6 +50,32 @@ public class CaseRegistry {
         return existing;
     }
 
+    /**
+     * Вход по PNR и фамилии: если у обращения уже есть действующий (не истёкший) case_token,
+     * переиспользуем его, чтобы веб-кабинет и Telegram-бот не аннулировали токены друг друга.
+     * Новый токен выпускается только при первом открытии либо после истечения срока прежнего.
+     */
+    public Case openOrReuseActive(Flight flight, BoardingPass pass) {
+        LocalDateTime now = LocalDateTime.now(clock).truncatedTo(ChronoUnit.SECONDS);
+        Case existing = cases.findByKey(Case.naturalKey(flight.id(), pass)).orElse(null);
+        if (existing == null) {
+            Case fresh = Case.open(String.format("CASE-%04d", ids.next("CASE")), newToken(), flight.id(), pass, now,
+                    settings.tokenTtl());
+            Case stored = cases.insertIfAbsent(fresh);
+            if (stored == fresh) {
+                events.publish(new CaseEvents.CaseCreated(stored.id(), flight.id(), flight.flightNumber(),
+                        stored.surname(), stored.pnr()));
+                return stored;
+            }
+            existing = stored;
+        }
+        if (existing.isExpiredAt(now)) {
+            existing.renewToken(newToken(), now.plus(settings.tokenTtl()));
+            cases.save(existing);
+        }
+        return existing;
+    }
+
     private static String newToken() {
         return "case.tok-" + UUID.randomUUID();
     }

@@ -43,6 +43,14 @@ public class CaseController {
         return mapper.toResponse(scans.scan(req.barcode()));
     }
 
+    @PostMapping("/api/v1/scan/booking")
+    @Operation(summary = "Вход по коду брони (PNR) и фамилии: открыть обращение и получить права", description = "Роль: passenger_terminal. Находит актуальную регистрацию пассажира по коду бронирования (PNR) и фамилии и открывает его обращение. Если у обращения уже есть действующий case_token, он переиспользуется (для совместной работы веб-кабинета и Telegram-бота); при истечении срока выпускается новый. Ошибки: 400 BAD_REQUEST, 404 PASSENGER_NOT_IN_DCS, 404 FLIGHT_NOT_FOUND.")
+    public CaseResponse scanByBooking(@RequestHeader(value = AUTH, required = false) String header,
+                                      @Valid @RequestBody BookingScanRequest req) {
+        access.require(header, Role.PASSENGER_TERMINAL);
+        return mapper.toResponse(scans.scanByBooking(req.pnr(), req.lastName()));
+    }
+
     @GetMapping("/api/v1/cases/{caseId}")
     @Operation(summary = "Получить обращение", description = "Доступ: case_token этого обращения либо airline_staff. Права пересчитываются при каждом чтении: они зависят от текущей задержки. Ошибки: 401, 403 (чужое обращение), 404 CASE_NOT_FOUND, 410 CASE_EXPIRED.")
     public CaseResponse get(@RequestHeader(value = AUTH, required = false) String header,

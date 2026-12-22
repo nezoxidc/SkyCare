@@ -28,6 +28,7 @@ public class HttpNotificationGateway implements NotificationGateway {
         this.endpoint = trimmed.isEmpty() ? null : trimmed + "/api/notifications/send";
         this.mapper = mapper;
         this.http = HttpClient.newBuilder()
+                .version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(Duration.ofSeconds(2))
                 .build();
     }

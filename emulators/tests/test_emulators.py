@@ -377,10 +377,64 @@ def test_notifications_gateway_and_503_simulation() -> None:
     assert any(entry["status_code"] == 503 for entry in logs)
 
 
-def test_dcs_push_flights_requires_airline_token() -> None:
-    res = client.post("/api/dcs/push/flights", json={})
-    assert res.status_code == 403
-    assert res.json()["error"]["code"] == "AIRLINE_STAFF_REQUIRED"
+def test_dcs_push_flights_uses_api_key(tmp_path, monkeypatch) -> None:
+    import json
+    import httpx
+    from app.routers import dcs as dcs_router
+
+    monkeypatch.setattr(dcs_router, "GEN_DIR", tmp_path)
+
+    # 1. Missing dataset returns 404 DATASET_NOT_GENERATED
+    missing = client.post("/api/dcs/push/flights", json={})
+    assert missing.status_code == 404
+    assert missing.json()["error"]["code"] == "DATASET_NOT_GENERATED"
+
+    # 2. With flights.json present, pushes to /api/v1/flights/import using X-Api-Key (no airline_token)
+    sample_flights = [
+        {
+            "carrier": "S7",
+            "flight_number": "S71001",
+            "flight_date": "2026-12-20",
+            "origin": "DME",
+            "destination": "OVB",
+            "scheduled_departure": "2026-12-20T12:00:00",
+        },
+        {
+            "carrier": "S7",
+            "flight_number": "S71002",
+            "flight_date": "2026-12-20",
+            "origin": "LED",
+            "destination": "DME",
+            "scheduled_departure": "2026-12-20T14:00:00",
+        },
+    ]
+    (tmp_path / "flights.json").write_text(json.dumps(sample_flights), encoding="utf-8")
+
+    captured: list[dict] = []
+
+    class FakeResponse:
+        status_code = 200
+        text = '{"imported_count": 2}'
+
+        def json(self):
+            return {"imported_count": 2}
+
+    async def fake_post(self, url, json=None, headers=None, **kwargs):
+        captured.append({"url": url, "json": json, "headers": headers})
+        return FakeResponse()
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+
+    res = client.post("/api/dcs/push/flights", json={"target_url": "http://backend:8080", "limit": 10})
+    assert res.status_code == 200
+    body = res.json()
+    assert body["status"] == "imported"
+    assert body["flights_sent"] == 2
+    assert len(captured) == 1
+    assert captured[0]["url"] == "http://backend:8080/api/v1/flights/import"
+    assert captured[0]["headers"]["X-Api-Key"] == dcs_router.DEFAULT_API_KEY
+    assert "Authorization" not in captured[0]["headers"]
+    assert len(captured[0]["json"]["flights"]) == 2
 
 
 def test_ui_and_swagger_protected() -> None:
@@ -423,9 +477,11 @@ def test_dcs_status_and_generator_logic(tmp_path) -> None:
     assert "running" in body
     assert "dataset" in body
 
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
+    from app.time_utils import now_msk_naive
     from scripts.generate_s7_dataset import generate_all
 
+    before_msk = now_msk_naive()
     meta = generate_all(
         out_dir=tmp_path,
         passengers_count=50,
@@ -435,10 +491,13 @@ def test_dcs_status_and_generator_logic(tmp_path) -> None:
         seed=7,
         checkins_window_hours=12,
     )
+    after_msk = now_msk_naive()
     assert meta["passengers_count"] == 50
     assert meta["flights_count"] == 48
     assert meta["check_ins_count"] > 0
     assert meta["check_ins_window_hours"] == 12
+    assert meta["timezone"] == "Europe/Moscow"
+    assert meta["generated_at"].endswith("+03:00")
     assert (tmp_path / "passengers.json").exists()
     assert (tmp_path / "flights.json").exists()
     assert (tmp_path / "check_ins.json").exists()
@@ -446,16 +505,24 @@ def test_dcs_status_and_generator_logic(tmp_path) -> None:
 
     import json
 
+    raw_flights = json.loads((tmp_path / "flights.json").read_text(encoding="utf-8"))
     flights_by_key = {
         (f["flight_number"], f["flight_date"]): datetime.fromisoformat(f["scheduled_departure"])
-        for f in json.loads((tmp_path / "flights.json").read_text(encoding="utf-8"))
+        for f in raw_flights
     }
+    for f in raw_flights:
+        assert "Z" not in f["scheduled_departure"]
+        assert "+" not in f["scheduled_departure"]
+
     check_ins = json.loads((tmp_path / "check_ins.json").read_text(encoding="utf-8"))
     assert len(check_ins) == meta["check_ins_count"]
-    now_utc = datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
     for item in check_ins:
         dep = flights_by_key[(item["flight_number"], item["flight_date"])]
-        assert now_utc <= dep <= now_utc + timedelta(hours=12, minutes=1)
+        assert before_msk < dep <= after_msk + timedelta(hours=12, minutes=1)
+        assert "Z" not in item["scheduled_departure"]
+        assert "+" not in item["scheduled_departure"]
+        assert "Z" not in item["checked_in_at"]
+        assert "+" not in item["checked_in_at"]
 
     first = check_ins[0]
     assert "flight" not in first
@@ -470,6 +537,154 @@ def test_dcs_status_and_generator_logic(tmp_path) -> None:
     assert "TEL:+" in first["barcode"]
     assert first["phone"] in first["barcode"]
     assert "seed_sql" not in meta["files"]
+
+
+def test_time_utils_moscow_timezone() -> None:
+    from datetime import datetime, timedelta, timezone
+    from app.time_utils import MOSCOW_TZ, now_msk, now_msk_naive, parse_msk_naive
+
+    aware = now_msk()
+    assert aware.tzinfo is not None
+    assert aware.utcoffset() == timedelta(hours=3)
+    assert MOSCOW_TZ.utcoffset(aware) == timedelta(hours=3)
+
+    naive = now_msk_naive()
+    assert naive.tzinfo is None
+    utc_now = datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
+    delta_sec = abs((naive - (utc_now + timedelta(hours=3))).total_seconds())
+    assert delta_sec < 5
+
+    assert parse_msk_naive("2026-12-21T15:30:00") == datetime(2026, 12, 21, 15, 30, 0)
+    assert parse_msk_naive("2026-12-21T12:30:00Z") == datetime(2026, 12, 21, 15, 30, 0)
+    assert parse_msk_naive("2026-12-21T15:30:00+03:00") == datetime(2026, 12, 21, 15, 30, 0)
+
+
+def test_dcs_moscow_window_and_queue_prioritization(tmp_path, monkeypatch) -> None:
+    import json
+    import random
+    from datetime import date, datetime, timedelta
+    import httpx
+    from app.routers import dcs as dcs_router
+    from scripts.generate_s7_dataset import generate_check_ins, generate_flights, generate_passengers
+
+    fixed_now_msk = datetime(2026, 12, 21, 15, 0, 0)
+    rng = random.Random(123)
+    passengers = generate_passengers(40, rng)
+    flights = generate_flights(date(2026, 12, 21), days=2, per_day=24, rng=rng)
+    check_ins = generate_check_ins(
+        passengers,
+        flights,
+        checkins_window_hours=12,
+        pax_per_flight=2,
+        rng=rng,
+        run_tag="0123",
+        now_msk_dt=fixed_now_msk,
+    )
+    assert check_ins
+    for item in check_ins:
+        dep = datetime.fromisoformat(item["scheduled_departure"])
+        # Must be strictly future in MSK (>= +15m, <= +12h), never UTC-shifted past flights (12:15..14:59)
+        assert fixed_now_msk + timedelta(minutes=15) <= dep <= fixed_now_msk + timedelta(hours=12)
+
+    # Verify DcsStreamState filters departed MSK flights and prioritizes the 12h MSK window
+    monkeypatch.setattr(dcs_router, "GEN_DIR", tmp_path)
+    monkeypatch.setattr(dcs_router, "now_msk_naive", lambda: fixed_now_msk)
+
+    sample_checkins = [
+        {
+            "event_id": "EVT-PAST",
+            "flight_number": "S71010",
+            "flight_date": "2026-12-21",
+            "scheduled_departure": "2026-12-21T14:30:00",
+            "sequence_number": "0001",
+            "passenger": {"external_id": "PAX-1"},
+        },
+        {
+            "event_id": "EVT-NOW",
+            "flight_number": "S71011",
+            "flight_date": "2026-12-21",
+            "scheduled_departure": "2026-12-21T15:00:00",
+            "sequence_number": "0002",
+            "passenger": {"external_id": "PAX-2"},
+        },
+        {
+            "event_id": "EVT-LATER-18H",
+            "flight_number": "S71020",
+            "flight_date": "2026-12-22",
+            "scheduled_departure": "2026-12-22T09:00:00",
+            "sequence_number": "0003",
+            "passenger": {"external_id": "PAX-3"},
+        },
+        {
+            "event_id": "EVT-WIN-6H",
+            "flight_number": "S71015",
+            "flight_date": "2026-12-21",
+            "scheduled_departure": "2026-12-21T21:00:00",
+            "sequence_number": "0004",
+            "passenger": {"external_id": "PAX-4"},
+        },
+        {
+            "event_id": "EVT-WIN-1H",
+            "flight_number": "S71012",
+            "flight_date": "2026-12-21",
+            "scheduled_departure": "2026-12-21T16:00:00",
+            "sequence_number": "0005",
+            "passenger": {"external_id": "PAX-5"},
+        },
+    ]
+    (tmp_path / "check_ins.json").write_text(json.dumps(sample_checkins), encoding="utf-8")
+
+    state_strict = dcs_router.DcsStreamState()
+    strict_items = state_strict.next_unique_items(10, order_mode="strict_nearest", unique_only=True)
+    assert [it["event_id"] for it in strict_items] == ["EVT-WIN-1H", "EVT-WIN-6H", "EVT-LATER-18H"]
+
+    state_nearest = dcs_router.DcsStreamState()
+    nearest_items = state_nearest.next_unique_items(10, order_mode="nearest_first", unique_only=True)
+    nearest_ids = [it["event_id"] for it in nearest_items]
+    assert "EVT-PAST" not in nearest_ids
+    assert "EVT-NOW" not in nearest_ids
+    assert set(nearest_ids[:2]) == {"EVT-WIN-1H", "EVT-WIN-6H"}
+    assert nearest_ids[2] == "EVT-LATER-18H"
+
+    # Verify push/flights skips departed MSK flights when upcoming flights exist
+    sample_flights = [
+        {
+            "carrier": "S7",
+            "flight_number": "S71001",
+            "flight_date": "2026-12-21",
+            "origin": "DME",
+            "destination": "OVB",
+            "scheduled_departure": "2026-12-21T13:00:00",
+        },
+        {
+            "carrier": "S7",
+            "flight_number": "S71002",
+            "flight_date": "2026-12-21",
+            "origin": "DME",
+            "destination": "LED",
+            "scheduled_departure": "2026-12-21T16:30:00",
+        },
+    ]
+    (tmp_path / "flights.json").write_text(json.dumps(sample_flights), encoding="utf-8")
+
+    captured: list[dict] = []
+
+    class FakeResp:
+        status_code = 200
+        text = '{"imported_count": 1}'
+
+        def json(self):
+            return {"imported_count": 1}
+
+    async def fake_post(self, url, json=None, headers=None, **kwargs):
+        captured.append({"url": url, "json": json})
+        return FakeResp()
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+    push_res = client.post("/api/dcs/push/flights", json={"target_url": "http://backend:8080", "limit": 10})
+    assert push_res.status_code == 200
+    assert len(captured) == 1
+    assert [f["flight_number"] for f in captured[0]["json"]["flights"]] == ["S71002"]
 
 
 def test_swagger_can_be_disabled(monkeypatch) -> None:

@@ -2,7 +2,7 @@
 """
 Генератор реалистичного датасета поставщика данных DCS (имитация S7 Airlines) для SkyCare:
 1. 100 000 реалистичных пассажиров (граждане РФ + иностранцы: KZ, BY, UZ, AM, KG, TR, DE, CN, AE, FR, US).
-2. Расписание рейсов: 100 рейсов/сутки на 90 дней вперёд (9 000 рейсов) — JSON для загрузки сотрудником авиакомпании через HTTP API.
+2. Расписание рейсов: 100 рейсов/сутки на 90 дней вперёд (9 000 рейсов) — JSON для отправки поставщиком DCS через HTTP API (`POST /api/v1/flights/import` с `X-Api-Key`).
 3. Факты регистрации (посадочные талоны): ~200 пассажиров на рейс на завтра и послезавтра (40 000 регистраций)
    с валидными 60-символьными штрихкодами IATA Resolution 792 BCBP — JSON для потоковой отправки в HTTP API SkyCare.
 """
@@ -11,12 +11,18 @@ from __future__ import annotations
 import argparse
 import json
 import random
+import sys
 import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_OUT = BASE_DIR / "generated"
+
+if str(BASE_DIR) not in sys.path:
+    sys.path.insert(0, str(BASE_DIR))
+
+from app.time_utils import MOSCOW_TZ, now_msk, now_msk_naive, parse_msk_naive
 
 # --- Реалистичные словари по странам ---
 RU_M_SURNAMES = [
@@ -208,7 +214,7 @@ def generate_passengers(count: int, rng: random.Random) -> list[dict]:
 
 
 def generate_flights(start_day: date, days: int, per_day: int, rng: random.Random) -> list[dict]:
-    """100 рейсов в сутки на N дней вперёд."""
+    """100 рейсов в сутки на N дней вперёд (время вылета — МСК, Europe/Moscow)."""
     template = []
     for idx in range(per_day):
         origin, dest = S7_ROUTES[idx % len(S7_ROUTES)]
@@ -240,29 +246,58 @@ def generate_flights(start_day: date, days: int, per_day: int, rng: random.Rando
 
 def generate_check_ins(passengers: list[dict], flights: list[dict],
                        checkins_window_hours: int, pax_per_flight: int, rng: random.Random,
-                       run_tag: str = "0042", now_utc: datetime | None = None) -> list[dict]:
-    """Регистрации строго на ближайшие вылеты в окне [now + 15 мин, now + window_hours] (~200 чел./рейс)."""
-    ref_now = now_utc or datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
+                       run_tag: str = "0042", now_msk_dt: datetime | None = None,
+                       now_utc: datetime | None = None) -> list[dict]:
+    """Регистрации строго на ближайшие вылеты в окне [now + 15 мин, now + window_hours] по МСК (~200 чел./рейс)."""
+    if now_msk_dt is not None:
+        ref_now = (
+            now_msk_dt.astimezone(MOSCOW_TZ).replace(tzinfo=None, microsecond=0)
+            if now_msk_dt.tzinfo is not None
+            else now_msk_dt.replace(microsecond=0)
+        )
+    elif now_utc is not None:
+        aware_utc = now_utc if now_utc.tzinfo is not None else now_utc.replace(tzinfo=timezone.utc)
+        ref_now = aware_utc.astimezone(MOSCOW_TZ).replace(tzinfo=None, microsecond=0)
+    else:
+        ref_now = now_msk_naive()
+
     win_start = ref_now + timedelta(minutes=15)
     win_end = ref_now + timedelta(hours=max(1, checkins_window_hours))
 
     target_flights = [
         f for f in flights
-        if win_start <= datetime.fromisoformat(f["scheduled_departure"]) <= win_end
+        if win_start <= parse_msk_naive(f["scheduled_departure"]) <= win_end
     ]
     if not target_flights:
-        # Запасной вариант для крошечных тестовых выборок (например, 2-3 рейса/сутки)
-        upcoming = [f for f in flights if datetime.fromisoformat(f["scheduled_departure"]) >= ref_now]
+        # Запасной вариант для крошечных тестовых выборок (например, 2-3 рейса/сутки):
+        # строго будущие рейсы по МСК, чтобы бэкенд не удалил их как вылетевшие
+        upcoming = [f for f in flights if parse_msk_naive(f["scheduled_departure"]) > ref_now]
+        upcoming.sort(key=lambda f: f["scheduled_departure"])
         target_flights = upcoming[: max(1, min(len(upcoming), 3))]
 
-    check_ins: list[dict] = []
+    # Сортируем целевые рейсы от самого ближайшего вылета к более поздним
+    target_flights.sort(key=lambda f: f["scheduled_departure"])
+
+    # Единый перемешанный пул уникальных пассажиров — один пассажир НЕ повторяется на разных рейсах
     total_pax = len(passengers)
+    pax_pool = list(range(total_pax))
+    rng.shuffle(pax_pool)
+    pool_pos = 0
+
+    check_ins: list[dict] = []
     evt_seq = 1
 
     for f in target_flights:
-        n_pax = min(pax_per_flight, f["capacity"], total_pax)
-        chosen_indices = rng.sample(range(total_pax), n_pax)
+        remaining_pax = total_pax - pool_pos
+        if remaining_pax <= 0:
+            break
+        n_pax = min(pax_per_flight, f["capacity"], remaining_pax)
+        chosen_indices = pax_pool[pool_pos : pool_pos + n_pax]
+        pool_pos += n_pax
+
         f_date = date.fromisoformat(f["flight_date"])
+        sched_dt = parse_msk_naive(f["scheduled_departure"])
+        mins_until_dep = max(1.0, (sched_dt - ref_now).total_seconds() / 60.0)
         julian = f_date.timetuple().tm_yday
         digits = f["flight_number"][2:]
 
@@ -277,10 +312,14 @@ def generate_check_ins(passengers: list[dict], flights: list[dict],
                 p["surname"], p["given_name"], pnr, f["origin"], f["destination"],
                 f["carrier"], digits, julian, seat, seat_idx + 1, p.get("phone")
             )
+            # Взвешенный ключ приоритета: чем ближе вылет, тем раньше событие идёт в поток,
+            # с реалистичным перекрытием соседних рейсов
+            priority = mins_until_dep + rng.expovariate(1.0 / 75.0)
             check_ins.append({
                 "event_id": f"S7-EVT-{f['flight_date'].replace('-', '')}-{run_tag}-{evt_seq:07d}",
                 "flight_number": f["flight_number"],
                 "flight_date": f["flight_date"],
+                "scheduled_departure": f["scheduled_departure"],
                 "full_name": p["full_name"],
                 "phone": p["phone"],
                 "passenger": p,
@@ -291,10 +330,14 @@ def generate_check_ins(passengers: list[dict], flights: list[dict],
                 "barcode": barcode,
                 "provider": "s7_dcs",
                 "checked_in_at": checked_at.isoformat(timespec="seconds"),
+                "_priority": round(priority, 2),
             })
             evt_seq += 1
 
-    rng.shuffle(check_ins)
+    # Сортируем по взвешенному приоритету (ближайшие рейсы заполняются первыми, но естественно)
+    check_ins.sort(key=lambda item: item["_priority"])
+    for item in check_ins:
+        item.pop("_priority", None)
     return check_ins
 
 
@@ -306,13 +349,14 @@ def generate_all(
     checkins_days: int = 2,
     pax_per_flight: int = 200,
     seed: int = 42,
-    checkins_window_hours: int = 12,
+    checkins_window_hours: int = 48,
 ) -> dict:
     t0 = time.perf_counter()
     rng = random.Random(seed)
     out_dir.mkdir(parents=True, exist_ok=True)
-    now_utc = datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
-    start_day = now_utc.date()
+    now_aware = now_msk()
+    ref_now = now_aware.replace(tzinfo=None)
+    start_day = ref_now.date()
 
     passengers = generate_passengers(passengers_count, rng)
     flights = generate_flights(start_day, days, flights_per_day, rng)
@@ -323,7 +367,7 @@ def generate_all(
         pax_per_flight,
         rng,
         run_tag=f"{seed % 10000:04d}",
-        now_utc=now_utc,
+        now_msk_dt=ref_now,
     )
 
     (out_dir / "passengers.json").write_text(json.dumps(passengers, ensure_ascii=False), encoding="utf-8")
@@ -331,7 +375,8 @@ def generate_all(
     (out_dir / "check_ins.json").write_text(json.dumps(check_ins, ensure_ascii=False), encoding="utf-8")
 
     meta = {
-        "generated_at": now_utc.isoformat(timespec="seconds") + "Z",
+        "generated_at": now_aware.isoformat(timespec="seconds"),
+        "timezone": "Europe/Moscow",
         "start_date": start_day.isoformat(),
         "passengers_count": len(passengers),
         "flights_count": len(flights),
@@ -357,7 +402,7 @@ def main() -> None:
     ap.add_argument("--passengers", type=int, default=100_000)
     ap.add_argument("--days", type=int, default=90)
     ap.add_argument("--flights-per-day", type=int, default=100)
-    ap.add_argument("--checkins-window-hours", type=int, default=12)
+    ap.add_argument("--checkins-window-hours", type=int, default=48)
     ap.add_argument("--pax-per-flight", type=int, default=200)
     ap.add_argument("--seed", type=int, default=42)
     args = ap.parse_args()

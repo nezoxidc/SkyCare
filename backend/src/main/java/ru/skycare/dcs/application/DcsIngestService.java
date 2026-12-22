@@ -11,6 +11,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.skycare.common.error.AppException;
 import ru.skycare.common.error.ErrorCode;
+import ru.skycare.common.time.MoscowTime;
 import ru.skycare.dcs.domain.DcsClient;
 import ru.skycare.dcs.domain.DcsPassenger;
 import ru.skycare.dcs.domain.IngestCheckIn;
@@ -18,10 +19,11 @@ import ru.skycare.dcs.domain.IngestPassenger;
 import ru.skycare.dcs.domain.IngestRepository;
 import ru.skycare.dcs.domain.IngestStats;
 import ru.skycare.dcs.domain.StoredCheckIn;
+import ru.skycare.dcs.domain.StoredCheckInPage;
 
 /**
  * Приём и валидация входящего потока регистраций пассажиров (посадочных талонов) от поставщиков DCS.
- * Рейсы загружаются исключительно сотрудником авиакомпании через FlightService.
+ * Рейсы предварительно загружаются через FlightService поставщиком DCS.
  */
 @Service
 public class DcsIngestService {
@@ -42,7 +44,7 @@ public class DcsIngestService {
                 .orElseThrow(() -> new AppException(
                         ErrorCode.FLIGHT_NOT_FOUND,
                         "Рейс " + checkIn.flightNumber() + " на " + checkIn.flightDate()
-                                + " не найден в системе. Данные о рейсах загружает исключительно сотрудник авиакомпании.",
+                                + " не найден в системе. Сначала загрузите расписание рейсов из DCS.",
                         Map.of("flight_number", checkIn.flightNumber(), "flight_date", checkIn.flightDate().toString())));
 
         Optional<StoredCheckIn> inserted = repo.insertCheckInIfAbsent(flightId, checkIn);
@@ -95,8 +97,15 @@ public class DcsIngestService {
     }
 
     public List<StoredCheckIn> latestCheckIns(int limit) {
-        int safeLimit = Math.max(1, Math.min(limit, 200));
+        int safeLimit = Math.max(1, Math.min(limit, 500));
         return repo.latestCheckIns(safeLimit);
+    }
+
+    public StoredCheckInPage searchCheckIns(String q, int offset, int limit) {
+        int safeOffset = Math.max(0, offset);
+        int safeLimit = Math.max(1, Math.min(limit, 500));
+        String trimmed = (q == null || q.isBlank()) ? null : q.trim();
+        return repo.searchCheckIns(trimmed, safeOffset, safeLimit);
     }
 
     public IngestStats stats() {
@@ -109,7 +118,7 @@ public class DcsIngestService {
         if (p == null) {
             throw new AppException(ErrorCode.BAD_REQUEST, "Отсутствуют данные пассажира");
         }
-        LocalDate today = LocalDate.now();
+        LocalDate today = MoscowTime.today();
         if (p.birthDate() == null || p.birthDate().isAfter(today) || p.birthDate().isBefore(LocalDate.of(1900, 1, 1))) {
             errs.put("passenger.birth_date", "некорректная дата рождения");
         }

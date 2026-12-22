@@ -131,14 +131,61 @@ class SpringContextSmokeTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error.code", is("BAD_REQUEST")))
                 .andExpect(jsonPath("$.error.details.barcode", containsString("")));
+
+        // Вход пассажира по коду брони (PNR) и фамилии (в нижнем регистре и с пробелами) -> открывает то же обращение
+        mvc.perform(post("/api/v1/scan/booking")
+                        .header("Authorization", "Bearer " + terminalToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"pnr\":\"  abc1234  \",\"last_name\":\"  ivanov  \"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id", is(caseId)))
+                .andExpect(jsonPath("$.passenger.surname", is("IVANOV")))
+                .andExpect(jsonPath("$.passenger.pnr", is("ABC1234")))
+                .andExpect(jsonPath("$.passenger.phone", is("+79161000001")));
+
+        String neutralNotFound = "Бронирование не найдено — проверьте код брони (PNR) и фамилию";
+
+        // Существующий PNR + НЕВЕРНАЯ фамилия -> единая нейтральная ошибка 404 PASSENGER_NOT_IN_DCS
+        mvc.perform(post("/api/v1/scan/booking")
+                        .header("Authorization", "Bearer " + terminalToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"pnr\":\"ABC1234\",\"last_name\":\"PETROV\"}"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.error.code", is("PASSENGER_NOT_IN_DCS")))
+                .andExpect(jsonPath("$.error.message", is(neutralNotFound)));
+
+        // Неизвестный PNR + любая фамилия -> та же самая нейтральная ошибка 404 PASSENGER_NOT_IN_DCS
+        mvc.perform(post("/api/v1/scan/booking")
+                        .header("Authorization", "Bearer " + terminalToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"pnr\":\"NOPE999\",\"last_name\":\"IVANOV\"}"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.error.code", is("PASSENGER_NOT_IN_DCS")))
+                .andExpect(jsonPath("$.error.message", is(neutralNotFound)));
+
+        // Слишком короткий PNR -> 400 BAD_REQUEST
+        mvc.perform(post("/api/v1/scan/booking")
+                        .header("Authorization", "Bearer " + terminalToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"pnr\":\"A1\",\"last_name\":\"IVANOV\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code", is("BAD_REQUEST")));
     }
 
     @Test
-    void onlyAirlineStaffCanUploadFlightsAndModifyDelays() throws Exception {
-        String airlineToken = login("airline");
-        String adminToken = login("admin");
+    void dcsUploadsFlightsAndOnlyAirlineStaffModifiesDelays() throws Exception {
+        String airlineToken = login("airline", "skycare_airline");
+        String adminToken = login("admin", "skycare_admin");
         String dcsToken = login("s7dcs");
         String terminalToken = login("terminal");
+
+        // Старый пароль demo больше не работает для admin и airline -> 401 UNAUTHORIZED
+        for (String staff : new String[]{"admin", "airline"}) {
+            mvc.perform(post("/api/v1/auth/login")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"login\":\"" + staff + "\",\"password\":\"demo\"}"))
+                    .andExpect(status().isUnauthorized());
+        }
 
         // Лишние партнёрские учётные записи (hotel/driver/storage) отсутствуют -> 401 UNAUTHORIZED
         mvc.perform(post("/api/v1/auth/login")
@@ -157,35 +204,59 @@ class SpringContextSmokeTest {
                 }
                 """;
 
-        // Admin, DCS и отель НЕ могут загружать рейсы -> 403 FORBIDDEN
-        mvc.perform(post("/api/v1/flights")
-                        .header("Authorization", "Bearer " + adminToken)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(flightPayload))
-                .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.error.code", is("FORBIDDEN")));
+        String importPayload = """
+                {
+                  "flights": [
+                    {
+                      "carrier": "S7",
+                      "flight_number": "S71056",
+                      "flight_date": "2026-12-08",
+                      "origin": "DME",
+                      "destination": "LED",
+                      "scheduled_departure": "2026-12-08T13:00:00"
+                    }
+                  ]
+                }
+                """;
 
-        mvc.perform(post("/api/v1/flights")
-                        .header("Authorization", "Bearer " + dcsToken)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(flightPayload))
-                .andExpect(status().isForbidden());
+        // airline_staff, admin и terminal НЕ могут загружать или импортировать рейсы -> 403 FORBIDDEN
+        for (String tok : new String[]{airlineToken, adminToken, terminalToken}) {
+            mvc.perform(post("/api/v1/flights")
+                            .header("Authorization", "Bearer " + tok)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(flightPayload))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.error.code", is("FORBIDDEN")));
 
-        mvc.perform(post("/api/v1/flights")
-                        .header("Authorization", "Bearer " + terminalToken)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(flightPayload))
-                .andExpect(status().isForbidden());
+            mvc.perform(post("/api/v1/flights/import")
+                            .header("Authorization", "Bearer " + tok)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(importPayload))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.error.code", is("FORBIDDEN")));
+        }
 
-        // Загрузка рейсов через X-Api-Key запрещена -> 401 UNAUTHORIZED, дублирующий DCS-эндпоинт рейсов удалён -> 404
+        // Без авторизации или с неверным X-Api-Key -> 401 UNAUTHORIZED
         mvc.perform(post("/api/v1/flights")
-                        .header("X-Api-Key", "skycare-dcs-demo-key")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(flightPayload))
                 .andExpect(status().isUnauthorized());
 
+        mvc.perform(post("/api/v1/flights")
+                        .header("X-Api-Key", "wrong-api-key")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(flightPayload))
+                .andExpect(status().isUnauthorized());
+
+        mvc.perform(post("/api/v1/flights/import")
+                        .header("X-Api-Key", "wrong-api-key")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(importPayload))
+                .andExpect(status().isUnauthorized());
+
+        // Дублирующий DCS-эндпоинт рейсов отсутствует -> 404
         mvc.perform(post("/api/v1/integrations/dcs/flights")
-                        .header("Authorization", "Bearer " + airlineToken)
+                        .header("X-Api-Key", "skycare-dcs-demo-key")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(flightPayload))
                 .andExpect(status().isNotFound());
@@ -218,7 +289,7 @@ class SpringContextSmokeTest {
                 }
                 """;
 
-        // Пока сотрудник авиакомпании не загрузил рейс, DCS-регистрация -> 404 FLIGHT_NOT_FOUND
+        // Пока DCS не загрузил рейс, DCS-регистрация -> 404 FLIGHT_NOT_FOUND
         mvc.perform(post("/api/v1/integrations/dcs/check-ins")
                         .header("X-Api-Key", "skycare-dcs-demo-key")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -226,9 +297,9 @@ class SpringContextSmokeTest {
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.error.code", is("FLIGHT_NOT_FOUND")));
 
-        // Сотрудник авиакомпании загружает рейс -> 200 OK
+        // DCS по X-Api-Key загружает рейс -> 200 OK
         String createdBody = mvc.perform(post("/api/v1/flights")
-                        .header("Authorization", "Bearer " + airlineToken)
+                        .header("X-Api-Key", "skycare-dcs-demo-key")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(flightPayload))
                 .andExpect(status().isOk())
@@ -236,13 +307,50 @@ class SpringContextSmokeTest {
                 .andReturn().getResponse().getContentAsString();
         String createdId = json.readTree(createdBody).get("id").asText();
 
-        // Admin НЕ может менять задержку -> 403 FORBIDDEN, а сотрудник авиакомпании может -> 200 OK
+        // DCS по Bearer (s7dcs) и по X-Api-Key может импортировать расписание -> 200 OK
+        mvc.perform(post("/api/v1/flights/import")
+                        .header("Authorization", "Bearer " + dcsToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(importPayload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.imported_count", is(1)))
+                .andExpect(jsonPath("$.imported_by", is("s7dcs")));
+
+        mvc.perform(post("/api/v1/flights/import")
+                        .header("X-Api-Key", "skycare-dcs-demo-key")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(importPayload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.imported_count", is(1)))
+                .andExpect(jsonPath("$.imported_by", is("dcs")));
+
+        // Просмотр рейсов доступен airline_staff и admin
+        for (String tok : new String[]{airlineToken, adminToken}) {
+            mvc.perform(get("/api/v1/flights")
+                            .header("Authorization", "Bearer " + tok))
+                    .andExpect(status().isOk());
+            mvc.perform(get("/api/v1/flights/" + createdId)
+                            .header("Authorization", "Bearer " + tok))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.flight_number", is("S71055")));
+        }
+
+        // Только airline_staff может менять задержку; admin, s7dcs, terminal -> 403, X-Api-Key -> 401
         String delayPayload = "{\"actual_departure\":\"2026-12-08T20:00:00\",\"source\":\"manual\",\"comment\":\"Погодные условия\"}";
+        for (String tok : new String[]{adminToken, dcsToken, terminalToken}) {
+            mvc.perform(patch("/api/v1/flights/" + createdId + "/delay")
+                            .header("Authorization", "Bearer " + tok)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(delayPayload))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.error.code", is("FORBIDDEN")));
+        }
+
         mvc.perform(patch("/api/v1/flights/" + createdId + "/delay")
-                        .header("Authorization", "Bearer " + adminToken)
+                        .header("X-Api-Key", "skycare-dcs-demo-key")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(delayPayload))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isUnauthorized());
 
         mvc.perform(patch("/api/v1/flights/" + createdId + "/delay")
                         .header("Authorization", "Bearer " + airlineToken)
@@ -251,7 +359,7 @@ class SpringContextSmokeTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.delay_minutes", is(510)));
 
-        // Теперь DCS-регистрация на загруженный авиакомпанией рейс -> 200 OK
+        // Теперь DCS-регистрация на загруженный рейс -> 200 OK
         mvc.perform(post("/api/v1/integrations/dcs/check-ins")
                         .header("X-Api-Key", "skycare-dcs-demo-key")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -283,7 +391,7 @@ class SpringContextSmokeTest {
                     .andExpect(jsonPath("$[0].event_id", is("EVT-SMOKE-001")));
         }
 
-        // Операционная сводка (новая 10-табличная схема) и журнал доступны admin и airline_staff
+        // Операционная сводка (9-табличная схема) и журнал доступны admin и airline_staff
         mvc.perform(get("/api/v1/reports/operations")
                         .header("Authorization", "Bearer " + adminToken))
                 .andExpect(status().isOk())
@@ -302,9 +410,13 @@ class SpringContextSmokeTest {
     }
 
     private String login(String user) throws Exception {
+        return login(user, "demo");
+    }
+
+    private String login(String user, String password) throws Exception {
         String body = mvc.perform(post("/api/v1/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"login\":\"" + user + "\",\"password\":\"demo\"}"))
+                        .content("{\"login\":\"" + user + "\",\"password\":\"" + password + "\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.token_type", is("bearer")))
                 .andReturn().getResponse().getContentAsString();

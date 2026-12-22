@@ -1,18 +1,18 @@
 -- ============================================================================
 -- SkyCare — Скрипт инициализации БД (PostgreSQL 16, идемпотентный)
 -- ============================================================================
--- 10 таблиц с однословными именами в 2 логических схемах:
---   * dictionaries — справочники и стационарные ресурсы
---                    (airlines, airports, users, hotels, cells)
+-- 9 таблиц с однословными именами в 2 логических схемах:
+--   * dictionaries — справочники и размещение в отелях
+--                    (airlines, airports, users, hotels)
 --   * data         — операционные данные
---                    (flights, delays, passes, transfers, baggage)
+--                    (flights, delays, passes, baggage, transfers)
 -- ============================================================================
 
 CREATE SCHEMA IF NOT EXISTS dictionaries;
 CREATE SCHEMA IF NOT EXISTS data;
 
 -- ============================================================================
--- 1. СПРАВОЧНИКИ И РЕСУРСЫ (schema: dictionaries)
+-- 1. БАЗОВЫЕ СПРАВОЧНИКИ (schema: dictionaries)
 -- ============================================================================
 
 CREATE TABLE IF NOT EXISTS dictionaries.airlines (
@@ -51,41 +51,10 @@ CREATE INDEX IF NOT EXISTS idx_users_airline
     ON dictionaries.users (airline_id)
     WHERE airline_id IS NOT NULL;
 
-CREATE TABLE IF NOT EXISTS dictionaries.hotels (
-    id             BIGSERIAL PRIMARY KEY,
-    name           VARCHAR(200) NOT NULL,
-    address        VARCHAR(300) NOT NULL,
-    city           VARCHAR(120) NOT NULL,
-    airport_iata   VARCHAR(3),
-    total_rooms    INTEGER      NOT NULL DEFAULT 50,
-    contact_phone  VARCHAR(40),
-    contact_email  VARCHAR(160),
-    partner_name   VARCHAR(200),
-    CONSTRAINT uq_hotels_name_city UNIQUE (name, city),
-    CONSTRAINT chk_hotels_total_rooms CHECK (total_rooms > 0),
-    CONSTRAINT chk_hotels_airport_iata CHECK (airport_iata IS NULL OR airport_iata ~ '^[A-Z]{3}$')
-);
-
-CREATE TABLE IF NOT EXISTS dictionaries.cells (
-    id             BIGSERIAL PRIMARY KEY,
-    cell_number    VARCHAR(32)  NOT NULL,
-    airport_iata   VARCHAR(3),
-    location       VARCHAR(200) NOT NULL,
-    max_weight_kg  NUMERIC(6,2) NOT NULL DEFAULT 30.00,
-    status         VARCHAR(24)  NOT NULL DEFAULT 'available',
-    CONSTRAINT uq_cells_location_number UNIQUE (location, cell_number),
-    CONSTRAINT chk_cells_weight CHECK (max_weight_kg > 0),
-    CONSTRAINT chk_cells_status CHECK (status IN ('available', 'occupied', 'maintenance')),
-    CONSTRAINT chk_cells_airport_iata CHECK (airport_iata IS NULL OR airport_iata ~ '^[A-Z]{3}$')
-);
-
-CREATE INDEX IF NOT EXISTS idx_cells_available
-    ON dictionaries.cells (airport_iata, max_weight_kg)
-    WHERE status = 'available';
-
 -- ============================================================================
--- 2. РЕЙСЫ И ЗАДЕРЖКИ (schema: data)
+-- 2. РЕЙСЫ, ЗАДЕРЖКИ И ПОСАДОЧНЫЕ ТАЛОНЫ (schema: data)
 -- ============================================================================
+-- Создаются до dictionaries.hotels, так как hotels.pass_id ссылается на data.passes(id).
 
 CREATE TABLE IF NOT EXISTS data.flights (
     id                    BIGSERIAL PRIMARY KEY,
@@ -98,8 +67,7 @@ CREATE TABLE IF NOT EXISTS data.flights (
     status                VARCHAR(24) NOT NULL DEFAULT 'scheduled',
     CONSTRAINT uq_flights_number_dep UNIQUE (flight_number, scheduled_departure),
     CONSTRAINT chk_flights_diff_airports CHECK (departure_airport_id <> arrival_airport_id),
-    CONSTRAINT chk_flights_status CHECK (status IN ('scheduled', 'delayed', 'departed', 'cancelled')),
-    CONSTRAINT chk_flights_actual_ge_sched CHECK (actual_departure IS NULL OR actual_departure >= scheduled_departure)
+    CONSTRAINT chk_flights_status CHECK (status IN ('scheduled', 'delayed', 'departed', 'cancelled'))
 );
 
 CREATE INDEX IF NOT EXISTS idx_flights_status_dep
@@ -121,89 +89,57 @@ CREATE TABLE IF NOT EXISTS data.delays (
 CREATE INDEX IF NOT EXISTS idx_delays_flight_rec
     ON data.delays (flight_id, recorded_at DESC, id DESC);
 
--- ============================================================================
--- 3. ТРАНСФЕРЫ (schema: data)
--- ============================================================================
-
-CREATE TABLE IF NOT EXISTS data.transfers (
-    id                  BIGSERIAL PRIMARY KEY,
-    airport_iata        VARCHAR(3),
-    direction           VARCHAR(20)  NOT NULL DEFAULT 'to_hotel',
-    departure_location  VARCHAR(200) NOT NULL,
-    arrival_location    VARCHAR(200) NOT NULL,
-    departure_time      TIMESTAMPTZ  NOT NULL,
-    vehicle_number      VARCHAR(32),
-    capacity            INTEGER      NOT NULL DEFAULT 18,
-    status              VARCHAR(24)  NOT NULL DEFAULT 'scheduled',
-    CONSTRAINT chk_transfers_direction CHECK (direction IN ('to_hotel', 'to_airport')),
-    CONSTRAINT chk_transfers_capacity CHECK (capacity > 0),
-    CONSTRAINT chk_transfers_status CHECK (status IN ('scheduled', 'boarding', 'departed', 'completed', 'cancelled')),
-    CONSTRAINT chk_transfers_airport_iata CHECK (airport_iata IS NULL OR airport_iata ~ '^[A-Z]{3}$')
-);
-
-CREATE INDEX IF NOT EXISTS idx_transfers_status_dep
-    ON data.transfers (status, departure_time);
-
--- ============================================================================
--- 4. ПОСАДОЧНЫЕ ТАЛОНЫ (schema: data)
--- ============================================================================
--- Сухо и по факту: пассажир + рейс (с телефоном из посадочного) и ссылки на
--- выданные отель/трансфер. Права по ФАП-82 вычисляются по flights + delays.
-
 CREATE TABLE IF NOT EXISTS data.passes (
-    id               BIGSERIAL PRIMARY KEY,
-    flight_id        BIGINT       NOT NULL REFERENCES data.flights(id) ON DELETE CASCADE,
-    event_id         VARCHAR(80),                          -- ключ идемпотентности DCS (защита от дублей 409)
-    pnr              VARCHAR(16)  NOT NULL,                -- код бронирования
-    full_name        VARCHAR(255) NOT NULL,
-    phone            VARCHAR(40),                          -- телефон из посадочного (для отправки SMS)
-    seat_number      VARCHAR(16),
-    barcode          VARCHAR(160),                         -- строка IATA BCBP
-    scanned_at       TIMESTAMPTZ,                          -- время сканирования пассажиром в SkyCare
-
-    transfer_id      BIGINT       REFERENCES data.transfers(id) ON DELETE SET NULL,
-    transfer_status  VARCHAR(24),
-
-    hotel_id         BIGINT       REFERENCES dictionaries.hotels(id) ON DELETE SET NULL,
-    hotel_check_in   DATE,
-    hotel_check_out  DATE,
-    hotel_status     VARCHAR(24),
-
-    CONSTRAINT uq_passes_flight_pnr_name UNIQUE (flight_id, pnr, full_name),
-    CONSTRAINT chk_passes_transfer_status CHECK (
-        transfer_status IS NULL OR transfer_status IN ('assigned', 'boarded', 'completed', 'cancelled')
-    ),
-    CONSTRAINT chk_passes_hotel_status CHECK (
-        hotel_status IS NULL OR hotel_status IN ('booked', 'checked_in', 'checked_out', 'cancelled')
-    ),
-    CONSTRAINT chk_passes_hotel_dates CHECK (
-        hotel_check_out IS NULL OR hotel_check_in IS NULL OR hotel_check_out >= hotel_check_in
-    ),
-    CONSTRAINT chk_passes_transfer_state CHECK (transfer_id IS NULL OR transfer_status IS NOT NULL),
-    CONSTRAINT chk_passes_hotel_state CHECK (hotel_id IS NULL OR hotel_status IS NOT NULL)
+    id           BIGSERIAL PRIMARY KEY,
+    flight_id    BIGINT       NOT NULL REFERENCES data.flights(id) ON DELETE CASCADE,
+    pnr          VARCHAR(16)  NOT NULL,
+    full_name    VARCHAR(255) NOT NULL,
+    phone        VARCHAR(40),
+    seat_number  VARCHAR(16),
+    barcode      VARCHAR(160),
+    scanned_at   TIMESTAMPTZ,
+    CONSTRAINT uq_passes_flight_pnr_name UNIQUE (flight_id, pnr, full_name)
 );
 
-CREATE UNIQUE INDEX IF NOT EXISTS uq_passes_event_id
-    ON data.passes (event_id)
-    WHERE event_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_passes_flight_pnr
+    ON data.passes (flight_id, pnr);
 
 CREATE UNIQUE INDEX IF NOT EXISTS uq_passes_flight_barcode
     ON data.passes (flight_id, barcode)
     WHERE barcode IS NOT NULL;
 
-CREATE INDEX IF NOT EXISTS idx_passes_flight_pnr
-    ON data.passes (flight_id, pnr);
+-- ============================================================================
+-- 3. ОТЕЛИ / РАЗМЕЩЕНИЕ ПАССАЖИРОВ (schema: dictionaries)
+-- ============================================================================
 
-CREATE INDEX IF NOT EXISTS idx_passes_hotel_active
-    ON data.passes (hotel_id, hotel_check_in)
-    WHERE hotel_id IS NOT NULL AND hotel_status IN ('booked', 'checked_in');
+CREATE TABLE IF NOT EXISTS dictionaries.hotels (
+    id               BIGSERIAL PRIMARY KEY,
+    pass_id          BIGINT       NOT NULL REFERENCES data.passes(id) ON DELETE CASCADE,
+    name             VARCHAR(200) NOT NULL,
+    address          VARCHAR(300) NOT NULL,
+    city             VARCHAR(120) NOT NULL,
+    airport_iata     VARCHAR(3),
+    total_rooms      INTEGER      NOT NULL DEFAULT 50,
+    contact_phone    VARCHAR(40),
+    contact_email    VARCHAR(160),
+    partner_name     VARCHAR(200),
+    hotel_check_in   DATE         NOT NULL,
+    hotel_check_out  DATE         NOT NULL,
+    hotel_status     VARCHAR(24)  NOT NULL DEFAULT 'booked',
+    CONSTRAINT chk_hotels_total_rooms CHECK (total_rooms > 0),
+    CONSTRAINT chk_hotels_airport_iata CHECK (airport_iata IS NULL OR airport_iata ~ '^[A-Z]{3}$'),
+    CONSTRAINT chk_hotels_dates CHECK (hotel_check_out >= hotel_check_in),
+    CONSTRAINT chk_hotels_status CHECK (hotel_status IN ('booked', 'checked_in', 'checked_out', 'cancelled'))
+);
 
-CREATE INDEX IF NOT EXISTS idx_passes_transfer_active
-    ON data.passes (transfer_id)
-    WHERE transfer_id IS NOT NULL AND transfer_status IN ('assigned', 'boarded');
+CREATE INDEX IF NOT EXISTS idx_hotels_name_city
+    ON dictionaries.hotels (name, city);
+
+CREATE INDEX IF NOT EXISTS idx_hotels_pass
+    ON dictionaries.hotels (pass_id);
 
 -- ============================================================================
--- 5. БАГАЖ И КАМЕРА ХРАНЕНИЯ (schema: data)
+-- 4. БАГАЖ И ТРАНСФЕРЫ (schema: data)
 -- ============================================================================
 
 CREATE TABLE IF NOT EXISTS data.baggage (
@@ -213,12 +149,9 @@ CREATE TABLE IF NOT EXISTS data.baggage (
     weight_kg       NUMERIC(6,2),
     baggage_type    VARCHAR(24)  NOT NULL DEFAULT 'checked',
     status          VARCHAR(24)  NOT NULL DEFAULT 'registered',
-
-    cell_id         BIGINT       REFERENCES dictionaries.cells(id) ON DELETE SET NULL,
     checked_in_at   TIMESTAMPTZ,
     checked_out_at  TIMESTAMPTZ,
     storage_status  VARCHAR(24)  NOT NULL DEFAULT 'not_stored',
-
     CONSTRAINT uq_baggage_tag UNIQUE (tag_number),
     CONSTRAINT chk_baggage_weight CHECK (weight_kg IS NULL OR weight_kg > 0),
     CONSTRAINT chk_baggage_type CHECK (baggage_type IN ('checked', 'carry_on', 'oversized')),
@@ -226,21 +159,39 @@ CREATE TABLE IF NOT EXISTS data.baggage (
     CONSTRAINT chk_baggage_storage_status CHECK (storage_status IN ('not_stored', 'stored', 'returned')),
     CONSTRAINT chk_baggage_storage_dates CHECK (
         checked_out_at IS NULL OR checked_in_at IS NULL OR checked_out_at >= checked_in_at
-    ),
-    CONSTRAINT chk_baggage_cell_required CHECK (
-        storage_status <> 'stored' OR cell_id IS NOT NULL
     )
 );
-
-CREATE UNIQUE INDEX IF NOT EXISTS uq_baggage_active_cell
-    ON data.baggage (cell_id)
-    WHERE storage_status = 'stored' AND cell_id IS NOT NULL;
 
 CREATE INDEX IF NOT EXISTS idx_baggage_pass
     ON data.baggage (pass_id);
 
+CREATE TABLE IF NOT EXISTS data.transfers (
+    id                  BIGSERIAL PRIMARY KEY,
+    pass_id             BIGINT       NOT NULL REFERENCES data.passes(id) ON DELETE CASCADE,
+    airport_iata        VARCHAR(3),
+    direction           VARCHAR(20)  NOT NULL DEFAULT 'to_hotel',
+    departure_location  VARCHAR(200) NOT NULL,
+    arrival_location    VARCHAR(200) NOT NULL,
+    departure_time      TIMESTAMPTZ  NOT NULL,
+    vehicle_number      VARCHAR(32),
+    capacity            INTEGER      NOT NULL DEFAULT 18,
+    status              VARCHAR(24)  NOT NULL DEFAULT 'scheduled',
+    transfer_status     VARCHAR(24)  NOT NULL DEFAULT 'assigned',
+    CONSTRAINT chk_transfers_airport_iata CHECK (airport_iata IS NULL OR airport_iata ~ '^[A-Z]{3}$'),
+    CONSTRAINT chk_transfers_direction CHECK (direction IN ('to_hotel', 'to_airport')),
+    CONSTRAINT chk_transfers_capacity CHECK (capacity > 0),
+    CONSTRAINT chk_transfers_status CHECK (status IN ('scheduled', 'boarding', 'departed', 'completed', 'cancelled')),
+    CONSTRAINT chk_transfers_transfer_status CHECK (transfer_status IN ('assigned', 'boarded', 'completed', 'cancelled'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_transfers_pass
+    ON data.transfers (pass_id);
+
+CREATE INDEX IF NOT EXISTS idx_transfers_status_dep
+    ON data.transfers (status, departure_time);
+
 -- ============================================================================
--- 6. ТРИГГЕРЫ СОГЛАСОВАННОСТИ И ПРЕДСТАВЛЕНИЯ (VIEWS)
+-- 5. ТРИГГЕР СОГЛАСОВАННОСТИ РЕЙСОВ И ЗАДЕРЖЕК
 -- ============================================================================
 
 CREATE OR REPLACE FUNCTION data.sync_flight_on_delay()
@@ -264,113 +215,11 @@ CREATE TRIGGER trg_delays_sync_flight
     FOR EACH ROW
     EXECUTE FUNCTION data.sync_flight_on_delay();
 
-CREATE OR REPLACE FUNCTION data.sync_cell_status()
-RETURNS TRIGGER AS $$
-BEGIN
-    IF TG_OP = 'UPDATE' AND OLD.cell_id IS NOT NULL
-       AND (OLD.cell_id IS DISTINCT FROM NEW.cell_id OR NEW.storage_status <> 'stored') THEN
-        UPDATE dictionaries.cells
-           SET status = 'available'
-         WHERE id = OLD.cell_id AND status = 'occupied';
-    END IF;
-
-    IF NEW.cell_id IS NOT NULL AND NEW.storage_status = 'stored' THEN
-        UPDATE dictionaries.cells
-           SET status = 'occupied'
-         WHERE id = NEW.cell_id;
-    END IF;
-
-    RETURN NEW;
-END;
-$$ LANGUAGE plpgsql;
-
-DROP TRIGGER IF EXISTS trg_baggage_sync_cell ON data.baggage;
-CREATE TRIGGER trg_baggage_sync_cell
-    AFTER INSERT OR UPDATE OF cell_id, storage_status ON data.baggage
-    FOR EACH ROW
-    EXECUTE FUNCTION data.sync_cell_status();
-
-CREATE OR REPLACE VIEW data.v_hotel_occupancy AS
-SELECT
-    h.id,
-    h.name,
-    h.city,
-    h.airport_iata,
-    h.total_rooms,
-    COUNT(p.id) FILTER (WHERE p.hotel_status IN ('booked', 'checked_in')) AS occupied_rooms,
-    GREATEST(0, h.total_rooms - COUNT(p.id) FILTER (WHERE p.hotel_status IN ('booked', 'checked_in'))) AS free_rooms
-FROM dictionaries.hotels h
-LEFT JOIN data.passes p ON p.hotel_id = h.id
-GROUP BY h.id, h.name, h.city, h.airport_iata, h.total_rooms;
-
-CREATE OR REPLACE VIEW data.v_transfer_occupancy AS
-SELECT
-    t.id,
-    t.airport_iata,
-    t.direction,
-    t.departure_location,
-    t.arrival_location,
-    t.departure_time,
-    t.vehicle_number,
-    t.capacity,
-    t.status,
-    COUNT(p.id) FILTER (WHERE p.transfer_status IN ('assigned', 'boarded')) AS assigned_passengers,
-    GREATEST(0, t.capacity - COUNT(p.id) FILTER (WHERE p.transfer_status IN ('assigned', 'boarded'))) AS free_seats
-FROM data.transfers t
-LEFT JOIN data.passes p ON p.transfer_id = t.id
-GROUP BY t.id, t.airport_iata, t.direction, t.departure_location,
-         t.arrival_location, t.departure_time, t.vehicle_number, t.capacity, t.status;
-
 -- ============================================================================
--- 7. МИНИМАЛЬНЫЕ СИСТЕМНЫЕ СПРАВОЧНИКИ (IATA-коды и учётные записи персонала)
+-- 6. ЧИСТЫЙ СТАРТ БАЗЫ ДАННЫХ (0 СТРОК ВО ВСЕХ 9 ТАБЛИЦАХ)
 -- ============================================================================
--- Операционные таблицы (flights, delays, passes, transfers, baggage) и
--- партнёрские ресурсы (hotels, cells) намеренно остаются пустыми — в работе
--- они заполняются из API эмуляторов и кабинета сотрудника авиакомпании.
-
-INSERT INTO dictionaries.airlines (iata_code, name, contact_email, contact_phone) VALUES
-    ('S7', 'S7 Airlines',         'ops@s7.example',       '+7 800 700-07-07'),
-    ('SU', 'Аэрофлот',            'ops@aeroflot.example', '+7 800 444-55-55'),
-    ('U6', 'Уральские авиалинии', 'ops@uralair.example',  '+7 800 770-02-62'),
-    ('DP', 'Победа',              'ops@pobeda.example',   '+7 809 505-47-77'),
-    ('UT', 'UTair',               'ops@utair.example',    '+7 800 234-00-88'),
-    ('FV', 'Россия',              'ops@rossiya.example',  '+7 800 444-55-55')
-ON CONFLICT (iata_code) DO NOTHING;
-
-INSERT INTO dictionaries.airports (iata_code, name, city, timezone) VALUES
-    ('DME', 'Домодедово',          'Москва',           'Europe/Moscow'),
-    ('SVO', 'Шереметьево',         'Москва',           'Europe/Moscow'),
-    ('VKO', 'Внуково',             'Москва',           'Europe/Moscow'),
-    ('LED', 'Пулково',             'Санкт-Петербург',  'Europe/Moscow'),
-    ('OVB', 'Толмачёво',           'Новосибирск',      'Asia/Novosibirsk'),
-    ('AER', 'Сочи',                'Сочи',             'Europe/Moscow'),
-    ('KZN', 'Казань',              'Казань',           'Europe/Moscow'),
-    ('SVX', 'Кольцово',            'Екатеринбург',     'Asia/Yekaterinburg'),
-    ('IKT', 'Иркутск',             'Иркутск',          'Asia/Irkutsk'),
-    ('KGD', 'Храброво',            'Калининград',      'Europe/Kaliningrad'),
-    ('MRV', 'Минеральные Воды',    'Минеральные Воды', 'Europe/Moscow'),
-    ('UFA', 'Уфа',                 'Уфа',              'Asia/Yekaterinburg'),
-    ('KUF', 'Курумоч',             'Самара',           'Europe/Samara'),
-    ('GOJ', 'Стригино',            'Нижний Новгород',  'Europe/Moscow'),
-    ('VOG', 'Гумрак',              'Волгоград',        'Europe/Volgograd'),
-    ('VVO', 'Кневичи',             'Владивосток',      'Asia/Vladivostok'),
-    ('KHV', 'Новый',               'Хабаровск',        'Asia/Vladivostok'),
-    ('KJA', 'Емельяново',          'Красноярск',       'Asia/Krasnoyarsk'),
-    ('IST', 'Istanbul Airport',    'Стамбул',          'Europe/Istanbul'),
-    ('AYT', 'Antalya Airport',     'Анталья',          'Europe/Istanbul'),
-    ('DXB', 'Dubai International', 'Дубай',            'Asia/Dubai'),
-    ('ALA', 'Алматы',              'Алматы',           'Asia/Almaty'),
-    ('TAS', 'Ташкент',             'Ташкент',          'Asia/Tashkent'),
-    ('PEK', 'Beijing Capital',     'Пекин',            'Asia/Shanghai'),
-    ('EVN', 'Звартноц',            'Ереван',           'Asia/Yerevan'),
-    ('MSQ', 'Минск-2',             'Минск',            'Europe/Minsk')
-ON CONFLICT (iata_code) DO NOTHING;
-
-INSERT INTO dictionaries.users (login, full_name, role, airline_id)
-SELECT 'airline', 'Диспетчер S7 Airlines', 'airline_staff',
-       (SELECT id FROM dictionaries.airlines WHERE iata_code = 'S7' LIMIT 1)
-ON CONFLICT (login) DO NOTHING;
-
-INSERT INTO dictionaries.users (login, full_name, role, airline_id)
-VALUES ('admin', 'Администратор SkyCare', 'admin', NULL)
-ON CONFLICT (login) DO NOTHING;
+-- Все 9 таблиц намеренно инициализируются на 100% пустыми (без seed-записей):
+--   * dictionaries.airlines и dictionaries.airports автоматически добавляются
+--     через JdbcFlightRepository при первом импорте рейсов из DCS;
+--   * задержки, посадочные талоны и сервисные акты (отели, трансферы, багаж)
+--     создаются в реальном времени в процессе работы платформы.

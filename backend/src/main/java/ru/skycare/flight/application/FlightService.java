@@ -14,9 +14,12 @@ import ru.skycare.common.error.ErrorCode;
 import ru.skycare.common.event.DomainEventPublisher;
 import ru.skycare.flight.domain.DelaySource;
 import ru.skycare.flight.domain.Flight;
+import ru.skycare.flight.domain.FlightCalendarDay;
 import ru.skycare.flight.domain.FlightEvents;
 import ru.skycare.flight.domain.FlightFilter;
+import ru.skycare.flight.domain.FlightPage;
 import ru.skycare.flight.domain.FlightRepository;
+import ru.skycare.flight.domain.FlightSearchQuery;
 
 @Service
 public class FlightService {
@@ -32,12 +35,24 @@ public class FlightService {
         return flights.findAll().stream().filter(filter::matches).toList();
     }
 
+    public List<FlightCalendarDay> calendar(int days) {
+        int clamped = Math.max(1, Math.min(days, 120));
+        return flights.calendar(clamped);
+    }
+
+    public FlightPage search(FlightSearchQuery query) {
+        if (query.fromDate() != null && query.toDate() != null && query.fromDate().isAfter(query.toDate())) {
+            throw new AppException(ErrorCode.BAD_REQUEST, "Параметр from_date не может быть позже to_date");
+        }
+        return flights.search(query);
+    }
+
     public Flight get(String flightId) {
         return flights.findById(flightId)
                 .orElseThrow(() -> new AppException(ErrorCode.FLIGHT_NOT_FOUND, "Рейс не найден"));
     }
 
-    /** Загрузка одного рейса непосредственно сотрудником авиакомпании. */
+    /** Загрузка одного рейса поставщиком DCS. */
     @Transactional
     public Flight uploadFlight(String carrier, String flightNumber, LocalDate flightDate,
                                String origin, String destination, LocalDateTime scheduledDeparture,
@@ -50,7 +65,7 @@ public class FlightService {
         return saved;
     }
 
-    /** Массовая загрузка расписания рейсов сотрудником авиакомпании. */
+    /** Массовая загрузка расписания рейсов поставщиком DCS. */
     @Transactional
     public int importFlights(List<FlightUploadItem> items, String actor) {
         if (items == null || items.isEmpty()) {

@@ -57,10 +57,10 @@ import ru.skycare.report.application.ReportService;
 public final class TestApp {
     public static final Rules RULES = new Rules("fap82-p99-v1", 480, 360, 120, 22, 6);
 
-    public final MutableClock clock = new MutableClock(Instant.parse("2026-10-20T15:02:11Z"));
+    public final MutableClock clock = new MutableClock(Instant.parse("2026-10-20T17:02:11Z"));
     public final TestEvents events = new TestEvents();
 
-    public final InMemoryFlightRepository flights = new InMemoryFlightRepository();
+    public final InMemoryFlightRepository flights = new InMemoryFlightRepository(clock);
     public final InMemoryCaseRepository cases = new InMemoryCaseRepository();
     public final InMemoryServiceOrderRepository orders = new InMemoryServiceOrderRepository();
     public final InMemoryQuotaRepository quotas = new InMemoryQuotaRepository();

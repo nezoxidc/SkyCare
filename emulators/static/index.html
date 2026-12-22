@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap">
-  <link rel="stylesheet" href="/static/styles.css">
+  <link rel="stylesheet" href="./static/styles.css?v=8">
 </head>
 <body>
 <div class="app-shell">
@@ -77,141 +77,107 @@
   <main class="main">
     <!-- TAB 1: DCS S7 STREAM EMULATOR (PRIMARY) -->
     <section class="tab-panel active" id="tab-dcs">
-      <div class="topbar">
+      <div class="topbar dcs-topbar">
         <div>
-          <h1 class="page-title">Поставщик данных DCS (S7 Airlines)</h1>
-          <p class="page-desc">Генерация тестовых данных и потоковая передача посадочных талонов в систему SkyCare. Расписание рейсов предварительно загружается сотрудником авиакомпании.</p>
+          <h1 class="page-title">Поток DCS (S7)</h1>
+          <p class="page-desc" id="dcs-subtitle">Скользящий пул 42 500 уникальных пассажиров · расписание 90 дн (МСК)</p>
         </div>
-        <div class="topbar-actions">
-          <span class="badge badge-muted" id="dcs-stream-badge">Поток остановлен</span>
-        </div>
-      </div>
-
-      <!-- SUMMARY METRICS BAR -->
-      <div class="db-metrics-bar">
-        <div class="db-metric">
-          <div class="db-metric-val" id="pg-flights">—</div>
-          <div class="db-metric-lbl">Рейсов в системе</div>
-        </div>
-        <div class="db-metric">
-          <div class="db-metric-val" id="pg-passengers">—</div>
-          <div class="db-metric-lbl">Пассажиров</div>
-        </div>
-        <div class="db-metric">
-          <div class="db-metric-val" id="pg-checkins">—</div>
-          <div class="db-metric-lbl">Посадочных талонов</div>
-        </div>
-        <div class="db-metric">
-          <div class="db-metric-val" id="pg-dups">—</div>
-          <div class="db-metric-lbl">Отклонено дублей</div>
+        <div class="topbar-actions dcs-topbar-actions">
+          <span class="dcs-status-pill is-idle" id="dcs-stream-badge">
+            <span class="dcs-status-dot" aria-hidden="true"></span>
+            <span id="dcs-stream-badge-text">Остановлен</span>
+          </span>
+          <button class="btn btn-primary dcs-toggle-btn" id="btn-dcs-toggle" type="button">Запустить поток</button>
         </div>
       </div>
 
-      <!-- CORE WORKFLOW CONSOLE -->
-      <div class="card">
-        <div class="card-header">
-          <h2 class="card-title">Управление потоком регистраций</h2>
-          <span id="dcs-dataset-info" style="font-size:12px; color:var(--muted)">Проверка датасета…</span>
+      <div class="dcs-alert" id="dcs-error-line" role="alert" hidden></div>
+
+      <!-- 2 CRISP KPI CARDS -->
+      <div class="dcs-kpi-grid">
+        <div class="dcs-kpi-card">
+          <div class="dcs-kpi-label">Рейсов в окне</div>
+          <div class="dcs-kpi-value" id="dcs-kpi-flights">0</div>
+          <div class="dcs-kpi-sub" id="dcs-kpi-flights-db">в БД: —</div>
         </div>
 
-        <div class="workflow-list">
-          <div class="workflow-row">
-            <span class="workflow-idx">01</span>
-            <div>
-              <div class="workflow-title">
-                <span>Подготовка датасета</span>
-                <span class="badge badge-muted" id="step1-badge">Не создан</span>
+        <div class="dcs-kpi-card">
+          <div class="dcs-kpi-label">Скорость</div>
+          <div class="dcs-kpi-value"><span id="dcs-kpi-rate">0.0</span> <span class="dcs-kpi-unit">рег/с</span></div>
+          <div class="dcs-kpi-sub" id="dcs-kpi-rate-target">настройка: 5.0 рег/с</div>
+        </div>
+      </div>
+
+      <!-- COMPACT STREAM CONTROLS CARD -->
+      <div class="card dcs-controls-card">
+        <div class="dcs-controls-grid">
+          <div class="dcs-control-block">
+            <div class="dcs-control-head">
+              <label class="dcs-control-label" for="dcs-rate-input">Частота потока, рег/с</label>
+              <div class="dcs-rate-presets" role="group" aria-label="Пресеты частоты">
+                <button class="dcs-preset-chip" type="button" data-rate="1">1 рег/с</button>
+                <button class="dcs-preset-chip active" type="button" data-rate="5">5 рег/с</button>
+                <button class="dcs-preset-chip" type="button" data-rate="15">15 рег/с</button>
               </div>
-              <div class="workflow-desc">100 000 пассажиров (РФ и иностранные граждане), 9 000 рейсов на 90 дней и ~38 000 регистраций. Файл <code>flights.json</code> передаётся сотруднику авиакомпании для загрузки расписания.</div>
             </div>
-            <div class="workflow-actions">
-              <button class="btn btn-navy" id="btn-dcs-gen" type="button">Сгенерировать датасет</button>
-              <a class="btn" href="/api/dcs/dataset/flights.json" download="flights.json" style="text-decoration:none">Скачать flights.json</a>
+            <div class="dcs-rate-row">
+              <input class="dcs-slider" id="dcs-rate-slider" type="range" min="0.5" max="30" step="0.5" value="5" aria-label="Частота регистраций в секунду">
+              <input class="dcs-rate-input mono" id="dcs-rate-input" type="number" min="0.5" max="30" step="0.5" value="5">
             </div>
           </div>
 
-          <div class="workflow-row">
-            <span class="workflow-idx">02</span>
-            <div>
-              <div class="workflow-title">
-                <span>Поток регистраций и нагрузка</span>
-                <span class="badge badge-muted" id="step3-badge">Готов</span>
+          <div class="dcs-control-divider" aria-hidden="true"></div>
+
+          <div class="dcs-control-block">
+            <div class="dcs-control-head">
+              <label class="dcs-control-label" for="dcs-burst-count">Быстрое добавление (вне потока)</label>
+              <div class="dcs-rate-presets" role="group" aria-label="Пресеты количества">
+                <button class="dcs-preset-chip dcs-burst-chip" type="button" data-burst="100">100</button>
+                <button class="dcs-preset-chip dcs-burst-chip active" type="button" data-burst="500">500</button>
+                <button class="dcs-preset-chip dcs-burst-chip" type="button" data-burst="1000">1000</button>
               </div>
-              <div class="workflow-desc">Потоковая отправка регистраций с заданным интервалом, одиночная проверка, тест дубля и нагрузочный прогон.</div>
             </div>
-            <div class="workflow-actions">
-              <label class="inline-param">Интервал, с
-                <input id="dcs-interval" type="number" step="0.5" min="0.2" max="60" value="3.0">
-              </label>
-              <label class="inline-param">± с
-                <input id="dcs-jitter" type="number" step="0.5" min="0" max="15" value="1.0">
-              </label>
-              <button class="btn btn-primary" id="btn-dcs-start" type="button">Запустить поток</button>
-              <button class="btn btn-danger" id="btn-dcs-stop" type="button">Остановить</button>
-              <button class="btn" id="btn-dcs-send-one" type="button">+1 запись</button>
-              <button class="btn" id="btn-dcs-dup" type="button">Тест дубля</button>
-              <button class="btn" id="btn-dcs-load" type="button">Нагрузка (500)</button>
+            <div class="dcs-burst-row">
+              <input class="dcs-burst-input mono" id="dcs-burst-count" type="number" min="1" max="5000" step="50" value="500" aria-label="Количество пассажиров для добавления">
+              <button class="btn btn-navy dcs-burst-btn" id="btn-dcs-burst" type="button">Добавить сейчас</button>
             </div>
           </div>
         </div>
 
-        <details class="conn-bar">
-          <summary>Параметры подключения</summary>
-          <div class="form-grid" style="margin-top:10px">
+        <details class="dcs-conn-details">
+          <summary>Подключение</summary>
+          <div class="form-grid dcs-conn-grid">
             <div class="field">
               <label for="dcs-target">Адрес сервера SkyCare</label>
-              <input id="dcs-target" type="text" value="http://127.0.0.1:8080">
+              <input id="dcs-target" type="text" value="" autocomplete="off" placeholder="Из .env (http://backend:8080)">
             </div>
             <div class="field">
               <label for="dcs-key">Ключ доступа поставщика</label>
-              <input id="dcs-key" type="text" value="skycare-dcs-demo-key">
+              <input id="dcs-key" type="text" value="" autocomplete="off" placeholder="Из .env (оставьте пустым)">
             </div>
           </div>
         </details>
       </div>
 
-      <!-- BOTTOM 2 COLUMNS: RECENT PASSES + MANUAL EVENT -->
-      <div class="grid-2">
-        <div class="card">
-          <div class="card-header">
-            <h2 class="card-title">Последние принятые посадочные</h2>
-            <button class="btn btn-sm" id="btn-dcs-refresh-db" type="button">Обновить</button>
+      <!-- LIVE FEEDBACK SPLIT -->
+      <div class="dcs-live-grid">
+        <div class="card dcs-live-card">
+          <div class="card-header dcs-card-header">
+            <h2 class="card-title">Заполняемость рейсов</h2>
+            <span class="card-header-meta" id="dcs-flights-meta">Топ ближайших вылетов</span>
           </div>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Рейс</th>
-                  <th>Пассажир</th>
-                  <th>PNR / Место</th>
-                  <th>Штрихкод</th>
-                </tr>
-              </thead>
-              <tbody id="dcs-recent-body">
-                <tr><td colspan="4" class="empty-state">Загрузка списка…</td></tr>
-              </tbody>
-            </table>
+          <div class="dcs-flights-list" id="dcs-flights-list">
+            <div class="dcs-empty">Нет активных рейсов в окне</div>
           </div>
         </div>
 
-        <div class="card">
-          <div class="card-header">
-            <h2 class="card-title">Отправка произвольного события</h2>
-            <div style="display:flex; gap:6px; flex-wrap:wrap">
-              <button class="btn btn-sm" id="btn-tpl-ru" type="button">Пассажир РФ</button>
-              <button class="btn btn-sm" id="btn-tpl-de" type="button">Иностранец</button>
-              <button class="btn btn-sm" id="btn-tpl-bad" type="button">С ошибкой</button>
-            </div>
+        <div class="card dcs-live-card">
+          <div class="card-header dcs-card-header">
+            <h2 class="card-title">Лента регистраций</h2>
+            <span class="card-header-meta" id="dcs-feed-meta">Ожидание запуска</span>
           </div>
-          <div class="card-body">
-            <textarea id="dcs-custom-json" rows="8" class="mono json-editor" placeholder="Выберите шаблон выше или вставьте JSON регистрации…"></textarea>
-            <button class="btn btn-navy" id="btn-dcs-send-custom" type="button" style="margin-top:10px; width:100%">Отправить событие</button>
-
-            <div id="dcs-result-banner" class="result-line" style="display:none"></div>
-            <details style="margin-top:10px">
-              <summary style="cursor:pointer; font-size:12px; color:var(--muted); font-weight:600">Подробный ответ</summary>
-              <pre id="dcs-last-out" class="mono json-viewer">Ожидание отправки…</pre>
-            </details>
+          <div class="dcs-feed-list" id="dcs-feed-list">
+            <div class="dcs-empty">Поток остановлен</div>
           </div>
         </div>
       </div>
@@ -456,7 +422,7 @@
               <input id="tr-arr-loc" type="text" placeholder="Отель Аэро Плаза" required>
             </div>
             <div class="field">
-              <label for="tr-dep-time">Время отправления</label>
+              <label for="tr-dep-time">Время отправления (МСК)</label>
               <input id="tr-dep-time" type="datetime-local" required>
             </div>
             <div class="field">
@@ -640,7 +606,7 @@
                   <th>ID / Канал</th>
                   <th>Получатель</th>
                   <th>Сообщение</th>
-                  <th>Время</th>
+                  <th>Время (МСК)</th>
                 </tr>
               </thead>
               <tbody id="notif-body">
@@ -681,8 +647,8 @@
 
 <div class="toast" id="toast"></div>
 
-<script src="/static/app.js"></script>
-<script src="/static/dcs-tab.js"></script>
-<script src="/static/partners-tab.js"></script>
+<script src="./static/app.js?v=5"></script>
+<script src="./static/dcs-tab.js?v=9"></script>
+<script src="./static/partners-tab.js?v=5"></script>
 </body>
 </html>
