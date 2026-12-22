@@ -21,7 +21,10 @@ public class HttpBarcodeProxyClient implements BarcodeProxyClient {
     private final HttpClient http;
 
     public HttpBarcodeProxyClient(String baseUrl) {
-        this(baseUrl, HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build());
+        this(baseUrl, HttpClient.newBuilder()
+                .version(HttpClient.Version.HTTP_1_1)
+                .connectTimeout(Duration.ofSeconds(3))
+                .build());
     }
 
     public HttpBarcodeProxyClient(String baseUrl, HttpClient http) {
