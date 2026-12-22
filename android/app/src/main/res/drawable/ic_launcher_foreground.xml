@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Самолёт в безопасной зоне адаптивной иконки -->
+    <path android:fillColor="#B9A2FF"
+        android:pathData="M54,30 L58,48 L78,60 L78,65 L58,59 L57,70 L63,75 L63,79 L54,76 L45,79 L45,75 L51,70 L50,59 L30,65 L30,60 L50,48 Z" />
+</vector>

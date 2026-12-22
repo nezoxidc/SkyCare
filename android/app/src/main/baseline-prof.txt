@@ -1,0 +1,7 @@
+# Профиль запуска: заранее компилируем горячий путь, чтобы первые минуты не работал только JIT.
+HSPLru/skycare/app/**->*(**)**
+HSPLandroidx/compose/runtime/**->*(**)**
+HSPLandroidx/compose/ui/**->*(**)**
+HSPLandroidx/compose/foundation/**->*(**)**
+HSPLandroidx/compose/material3/**->*(**)**
+Lru/skycare/app/**;

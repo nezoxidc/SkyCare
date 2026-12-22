@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Фон окна совпадает с фоном приложения: нет белой вспышки на старте в тёмной теме. -->
+    <style name="Theme.SkyCare" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#EDF0F5</item>
+    </style>
+</resources>
