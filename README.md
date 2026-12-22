@@ -1,96 +1,97 @@
-﻿# SkyCare вЂ” РїР»Р°С‚С„РѕСЂРјР° РїРѕРјРѕС‰Рё РїР°СЃСЃР°Р¶РёСЂР°Рј РїСЂРё Р·Р°РґРµСЂР¶РєРµ СЂРµР№СЃР°
+# SkyCare — платформа помощи пассажирам при задержке рейса
 
-**SkyCare** Р°РІС‚РѕРјР°С‚РёР·РёСЂСѓРµС‚ СЂР°СЃС‡С‘С‚ Рё РІС‹РґР°С‡Сѓ РїРѕР»РѕР¶РµРЅРЅС‹С… РїРѕ Р¤РђРџ-82 Рї. 99 СѓСЃР»СѓРі (РіРѕСЃС‚РёРЅРёС†Р°, С‚СЂР°РЅСЃС„РµСЂ, РєР°РјРµСЂР° С…СЂР°РЅРµРЅРёСЏ Р±Р°РіР°Р¶Р°) РїСЂРё Р·Р°РґРµСЂР¶РєРµ Р°РІРёР°СЂРµР№СЃРѕРІ, РїСЂРёРЅРёРјР°РµС‚ РїРѕС‚РѕРє СЂРµРіРёСЃС‚СЂР°С†РёР№ Рё СЂР°СЃРїРёСЃР°РЅРёРµ РѕС‚ РїРѕСЃС‚Р°РІС‰РёРєР° DCS (`S7 DCS`) РІ Р±Р°Р·Сѓ PostgreSQL 16 (9 С‚Р°Р±Р»РёС†), СЂР°СЃСЃС‹Р»Р°РµС‚ РјРіРЅРѕРІРµРЅРЅС‹Рµ СѓРІРµРґРѕРјР»РµРЅРёСЏ РїР°СЃСЃР°Р¶РёСЂР°Рј С‡РµСЂРµР· Telegram-Р±РѕС‚Р° (`SkyCareHelper`) Рё РїСЂРµРґРѕСЃС‚Р°РІР»СЏРµС‚ РІРµР±-РєР°Р±РёРЅРµС‚С‹ РґР»СЏ РїР°СЃСЃР°Р¶РёСЂРѕРІ, СЃРѕС‚СЂСѓРґРЅРёРєРѕРІ Р°РІРёР°РєРѕРјРїР°РЅРёРё Рё Р°РґРјРёРЅРёСЃС‚СЂР°С‚РѕСЂРѕРІ.
+**SkyCare** автоматизирует расчёт и выдачу положенных по ФАП-82 п. 99 услуг (гостиница, трансфер, камера хранения багажа) при задержке авиарейсов, принимает поток регистраций и расписание от поставщика DCS (`S7 DCS`) в базу PostgreSQL 16 (9 таблиц), рассылает мгновенные уведомления пассажирам через Telegram-бота (`SkyCareHelper`) и предоставляет веб-кабинеты для пассажиров, сотрудников авиакомпании и администраторов.
 
 ---
 
-## РЎС‚СЂСѓРєС‚СѓСЂР° СЂРµРїРѕР·РёС‚РѕСЂРёСЏ
+## Структура репозитория
 
 ```text
 SkyCare/
-в”њв”Ђв”Ђ backend/              # Java 21 / Spring Boot 3 REST API + PostgreSQL 16 (data.*, dictionaries.*)
-в”њв”Ђв”Ђ frontend/             # Р’РµР±-РїР»Р°С‚С„РѕСЂРјР° (SPA + Nginx 1.27, auth_request gate РґР»СЏ СЌРјСѓР»СЏС‚РѕСЂРѕРІ)
-в”њв”Ђв”Ђ emulators/            # FastAPI-СЌРјСѓР»СЏС‚РѕСЂС‹ (DCS СЃРѕ СЃРєРѕР»СЊР·СЏС‰РёРј РїСѓР»РѕРј 42 500 РїР°СЃСЃ., PMS, С‚СЂР°РЅСЃС„РµСЂС‹, Р±Р°РіР°Р¶, SMS, С€С‚СЂРёС…РєРѕРґС‹)
-в”њв”Ђв”Ђ bot/                  # FastAPI-С€Р»СЋР· СѓРІРµРґРѕРјР»РµРЅРёР№ + РёРЅС‚РµСЂР°РєС‚РёРІРЅС‹Р№ Telegram-Р±РѕС‚ SkyCareHelper (Рё Р°РґР°РїС‚РµСЂ MAX)
-в”њв”Ђв”Ђ docker/postgres/      # РРґРµРјРїРѕС‚РµРЅС‚РЅР°СЏ РёРЅРёС†РёР°Р»РёР·Р°С†РёСЏ 9 С‚Р°Р±Р»РёС† PostgreSQL (init.sql)
-в”њв”Ђв”Ђ docs/                 # OpenAPI 3.0.3 (skycare.yaml, emulators.yaml), СЃС…РµРјР° Р‘Р” (schema.sql, schema.dbml), C4/C2
-в”њв”Ђв”Ђ docker-compose.yml    # Р•РґРёРЅС‹Р№ СЃС‚РµРє РёР· 5 СЃРµСЂРІРёСЃРѕРІ: postgres + backend + emulators + bot + frontend
-в”њв”Ђв”Ђ .env.example          # РЁР°Р±Р»РѕРЅ РїРµСЂРµРјРµРЅРЅС‹С… РѕРєСЂСѓР¶РµРЅРёСЏ (СЃРµРєСЂРµС‚С‹ РЅРµ С…СЂР°РЅСЏС‚СЃСЏ РІ git)
-в””в”Ђв”Ђ .github/workflows/    # CI (Docker Compose, Maven tests, pytest) Рё РґРµРїР»РѕР№
+├── android/              # Мобильное приложение пассажира (Android / Kotlin)
+├── backend/              # Java 21 / Spring Boot 3 REST API + PostgreSQL 16 (data.*, dictionaries.*)
+├── frontend/             # Веб-платформа (SPA + Nginx 1.27, auth_request gate для эмуляторов)
+├── emulators/            # FastAPI-эмуляторы (DCS со скользящим пулом 42 500 пасс., PMS, трансферы, багаж, SMS, штрихкоды)
+├── bot/                  # FastAPI-шлюз уведомлений + интерактивный Telegram-бот SkyCareHelper (и адаптер MAX)
+├── docker/postgres/      # Идемпотентная инициализация 9 таблиц PostgreSQL (init.sql)
+├── docs/                 # OpenAPI 3.0.3 (skycare.yaml, emulators.yaml), схема БД (schema.sql, schema.dbml), C4/C2
+├── docker-compose.yml    # Единый стек из 5 сервисов: postgres + backend + emulators + bot + frontend
+├── .env.example          # Шаблон переменных окружения (секреты не хранятся в git)
+└── .github/workflows/    # CI (Docker Compose, Maven tests, pytest) и деплой
 ```
 
 ---
 
-## РђСЂС…РёС‚РµРєС‚СѓСЂР° Рё СЃС‚РµРє
+## Архитектура и стек
 
-| РљРѕРјРїРѕРЅРµРЅС‚ | РўРµС…РЅРѕР»РѕРіРёРё | РџРѕСЂС‚ | РќР°Р·РЅР°С‡РµРЅРёРµ |
+| Компонент | Технологии | Порт | Назначение |
 | :--- | :--- | :---: | :--- |
-| **PostgreSQL** ([`docker/postgres/`](docker/postgres/init.sql)) | PostgreSQL 16 Alpine (`TZ=Europe/Moscow`) | `5433` в†’ `5432` | 9 С‚Р°Р±Р»РёС† РІ 2 СЃС…РµРјР°С…: `dictionaries` (`airlines`, `airports`, `users`, `hotels`) Рё `data` (`flights`, `delays`, `passes`, `baggage`, `transfers`) |
-| **Backend** ([`backend/`](backend/README.md)) | Java 21, Spring Boot 3.3, Spring JDBC, Springdoc OpenAPI | `8080` | РџСЂР°РІР° Р¤РђРџ-82, СЃРєР°РЅ BCBP / РІС…РѕРґ `PNR + С„Р°РјРёР»РёСЏ`, 90-РґРЅРµРІРЅС‹Р№ РєР°Р»РµРЅРґР°СЂСЊ СЂРµР№СЃРѕРІ СЃ РїР°РіРёРЅР°С†РёРµР№, Р°РІС‚РѕРѕС‡РёСЃС‚РєР° РІС‹Р»РµС‚РµРІС€РёС… СЂРµР№СЃРѕРІ (РњРЎРљ), pluggable SPI СѓРІРµРґРѕРјР»РµРЅРёР№, РїСЂРѕРєСЃРё С€С‚СЂРёС…РєРѕРґРѕРІ |
-| **Emulators** ([`emulators/`](emulators/README.md)) | Python 3.12, FastAPI, Uvicorn, httpx, Pillow/PDF417/QR/Aztec | `127.0.0.1:8081` *(Р·Р°РєСЂС‹С‚ СЃРЅР°СЂСѓР¶Рё; РґРѕСЃС‚СѓРї С‡РµСЂРµР· `/emulators-gate/` РёР· `/admin`)* | РЎРєРѕР»СЊР·СЏС‰РёР№ РїСѓР» `42 500` РїР°СЃСЃР°Р¶РёСЂРѕРІ РЅР° 90 РґРЅРµР№ СЂР°СЃРїРёСЃР°РЅРёСЏ, СЌРјСѓР»СЏС‚РѕСЂС‹ РѕС‚РµР»РµР№ (PMS), С‚СЂР°РЅСЃС„РµСЂРѕРІ, РєР°РјРµСЂС‹ С…СЂР°РЅРµРЅРёСЏ, SMS-С€Р»СЋР· Рё РіРµРЅРµСЂР°С‚РѕСЂ С€С‚СЂРёС…РєРѕРґРѕРІ |
-| **Bot Gateway** ([`bot/`](bot/README.md)) | Python 3.12, FastAPI, SQLite (`skycare_bot_data`) | РІРЅСѓС‚СЂРµРЅРЅРёР№ `8090` | РРЅС‚РµСЂР°РєС‚РёРІРЅС‹Р№ Telegram-Р±РѕС‚ `SkyCareHelper` (РїРѕРґРїРёСЃРєР° РїРѕ `PNR + С„Р°РјРёР»РёСЏ`, РјРіРЅРѕРІРµРЅРЅС‹Рµ push С‡РµСЂРµР· `POST /webhook/notify`) Рё Р°РґР°РїС‚РµСЂ MAX |
-| **Frontend** ([`frontend/`](frontend/README.md)) | HTML5/CSS3/ES6+ SPA, Nginx 1.27 | `${FRONTEND_PORT:-8082}` в†’ `80` | РљР°Р±РёРЅРµС‚ РїР°СЃСЃР°Р¶РёСЂР° (`/passenger`), РєР°Р±РёРЅРµС‚ Р°РІРёР°РєРѕРјРїР°РЅРёРё (`/airline`), Р°РґРјРёРЅ-РїР°РЅРµР»СЊ (`/admin`, `/admin/flights`, `/admin/passes`, `/admin/barcodes`) |
+| **PostgreSQL** ([`docker/postgres/`](docker/postgres/init.sql)) | PostgreSQL 16 Alpine (`TZ=Europe/Moscow`) | `5433` → `5432` | 9 таблиц в 2 схемах: `dictionaries` (`airlines`, `airports`, `users`, `hotels`) и `data` (`flights`, `delays`, `passes`, `baggage`, `transfers`) |
+| **Backend** ([`backend/`](backend/README.md)) | Java 21, Spring Boot 3.3, Spring JDBC, Springdoc OpenAPI | `8080` | Права ФАП-82, скан BCBP / вход `PNR + фамилия`, 90-дневный календарь рейсов с пагинацией, автоочистка вылетевших рейсов (МСК), pluggable SPI уведомлений, прокси штрихкодов |
+| **Emulators** ([`emulators/`](emulators/README.md)) | Python 3.12, FastAPI, Uvicorn, httpx, Pillow/PDF417/QR/Aztec | `127.0.0.1:8081` *(закрыт снаружи; доступ через `/emulators-gate/` из `/admin`)* | Скользящий пул `42 500` пассажиров на 90 дней расписания, эмуляторы отелей (PMS), трансферов, камеры хранения, SMS-шлюз и генератор штрихкодов |
+| **Bot Gateway** ([`bot/`](bot/README.md)) | Python 3.12, FastAPI, SQLite (`skycare_bot_data`) | внутренний `8090` | Интерактивный Telegram-бот `SkyCareHelper` (подписка по `PNR + фамилия`, мгновенные push через `POST /webhook/notify`) и адаптер MAX |
+| **Frontend** ([`frontend/`](frontend/README.md)) | HTML5/CSS3/ES6+ SPA, Nginx 1.27 | `${FRONTEND_PORT:-8082}` → `80` | Кабинет пассажира (`/passenger`), кабинет авиакомпании (`/airline`), админ-панель (`/admin`, `/admin/flights`, `/admin/passes`, `/admin/barcodes`) |
 
 ---
 
-## Р‘С‹СЃС‚СЂС‹Р№ Р·Р°РїСѓСЃРє (Docker Compose)
+## Быстрый запуск (Docker Compose)
 
-1. РЎРєРѕРїРёСЂСѓР№С‚Рµ С€Р°Р±Р»РѕРЅ РїРµСЂРµРјРµРЅРЅС‹С… РѕРєСЂСѓР¶РµРЅРёСЏ Рё Р·Р°РґР°Р№С‚Рµ СЃРІРѕРё Р·РЅР°С‡РµРЅРёСЏ:
+1. Скопируйте шаблон переменных окружения и задайте свои значения:
 
 ```bash
 cp .env.example .env
-# Р—Р°РґР°Р№С‚Рµ DB_PASSWORD, SKYCARE_DCS_API_KEY, SWAGGER_PASSWORD, TELEGRAM_BOT_TOKEN (РѕРїС†РёРѕРЅР°Р»СЊРЅРѕ)
+# Задайте DB_PASSWORD, SKYCARE_DCS_API_KEY, SWAGGER_PASSWORD, TELEGRAM_BOT_TOKEN (опционально)
 ```
 
-2. РџРѕРґРЅРёРјРёС‚Рµ СЃС‚РµРє РёР· 5 СЃРµСЂРІРёСЃРѕРІ:
+2. Поднимите стек из 5 сервисов:
 
 ```bash
 docker compose up -d --build
 ```
 
-3. РџРѕСЃР»Рµ Р·Р°РїСѓСЃРєР° РґРѕСЃС‚СѓРїРЅС‹:
+3. После запуска доступны:
 
-- **Р’РµР±-РїР»Р°С‚С„РѕСЂРјР° SkyCare:** `http://localhost:8082/`
-- **РљР°Р±РёРЅРµС‚ РїР°СЃСЃР°Р¶РёСЂР°:** `http://localhost:8082/passenger`
-- **Р’С…РѕРґ СЃРѕС‚СЂСѓРґРЅРёРєРѕРІ (`admin` / `airline`):** `http://localhost:8082/login`
-- **Р­РјСѓР»СЏС‚РѕСЂС‹ (С‚РѕР»СЊРєРѕ РёР· `/admin` РїРѕ РєРЅРѕРїРєРµ В«РћС‚РєСЂС‹С‚СЊ СЌРјСѓР»СЏС‚РѕСЂС‹В»):** `http://localhost:8082/emulators-gate/`
+- **Веб-платформа SkyCare:** `http://localhost:8082/`
+- **Кабинет пассажира:** `http://localhost:8082/passenger`
+- **Вход сотрудников (`admin` / `airline`):** `http://localhost:8082/login`
+- **Эмуляторы (только из `/admin` по кнопке «Открыть эмуляторы»):** `http://localhost:8082/emulators-gate/`
 - **Backend Swagger UI (HTTP Basic Auth):** `http://localhost:8080/swagger-ui.html`
-- **РџСЂРѕРІРµСЂРєР° Р·РґРѕСЂРѕРІСЊСЏ Р‘Р”:** `http://localhost:8080/health/db`
-- **OpenAPI Рё РґРёР°РіСЂР°РјРјС‹:** [`docs/skycare.yaml`](docs/skycare.yaml), [`docs/emulators.yaml`](docs/emulators.yaml), [`docs/db/schema.sql`](docs/db/schema.sql), [`docs/db/schema.dbml`](docs/db/schema.dbml), [`docs/architecture/SkyCare_C4_context.drawio`](docs/architecture/SkyCare_C4_context.drawio), [`docs/architecture/SkyCare_C2_container.drawio`](docs/architecture/SkyCare_C2_container.drawio)
+- **Проверка здоровья БД:** `http://localhost:8080/health/db`
+- **OpenAPI и диаграммы:** [`docs/skycare.yaml`](docs/skycare.yaml), [`docs/emulators.yaml`](docs/emulators.yaml), [`docs/db/schema.sql`](docs/db/schema.sql), [`docs/db/schema.dbml`](docs/db/schema.dbml), [`docs/architecture/SkyCare_C4_context.drawio`](docs/architecture/SkyCare_C4_context.drawio), [`docs/architecture/SkyCare_C2_container.drawio`](docs/architecture/SkyCare_C2_container.drawio)
 
 ---
 
-## РЈС‡С‘С‚РЅС‹Рµ Р·Р°РїРёСЃРё РїРѕ СѓРјРѕР»С‡Р°РЅРёСЋ (РїСЂРѕС„РёР»СЊ `demo`)
+## Учётные записи по умолчанию (профиль `demo`)
 
-РџР°СЂРѕР»Рё `admin` Рё `airline` РїРµСЂРµРѕРїСЂРµРґРµР»СЏСЋС‚СЃСЏ С‡РµСЂРµР· `.env` (`SKYCARE_ADMIN_PASSWORD`, `SKYCARE_AIRLINE_PASSWORD`):
+Пароли `admin` и `airline` переопределяются через `.env` (`SKYCARE_ADMIN_PASSWORD`, `SKYCARE_AIRLINE_PASSWORD`):
 
-| Р›РѕРіРёРЅ | РџР°СЂРѕР»СЊ РїРѕ СѓРјРѕР»С‡Р°РЅРёСЋ | Р РѕР»СЊ | РќР°Р·РЅР°С‡РµРЅРёРµ |
+| Логин | Пароль по умолчанию | Роль | Назначение |
 | :--- | :--- | :--- | :--- |
-| `admin` | `skycare_admin` | `admin` | РћР±Р·РѕСЂ, 90-РґРЅРµРІРЅС‹Р№ РєР°Р»РµРЅРґР°СЂСЊ СЂРµР№СЃРѕРІ (read-only), РЅРµРѕРіСЂР°РЅРёС‡РµРЅРЅС‹Р№ РїРѕРёСЃРє РїРѕСЃР°РґРѕС‡РЅС‹С…, РіРµРЅРµСЂР°С‚РѕСЂ С€С‚СЂРёС…РєРѕРґРѕРІ, РґРѕСЃС‚СѓРї РІ `/emulators-gate/` |
-| `airline` | `skycare_airline` | `airline_staff` | 90-РґРЅРµРІРЅС‹Р№ РєР°Р»РµРЅРґР°СЂСЊ СЂРµР№СЃРѕРІ, РІРІРѕРґ/РёР·РјРµРЅРµРЅРёРµ Р·Р°РґРµСЂР¶РµРє (`PATCH /api/v1/flights/{id}/delay`), СЃРїРёСЃРѕРє РїР°СЃСЃР°Р¶РёСЂРѕРІ СЂРµР№СЃР° |
-| `s7dcs` | `demo` | `dcs_provider` | РџРѕСЃС‚Р°РІС‰РёРє DCS: Р·Р°РіСЂСѓР·РєР° СЂР°СЃРїРёСЃР°РЅРёСЏ (`POST /api/v1/flights`, `/import`) Рё РїРѕСЃР°РґРѕС‡РЅС‹С… (С‚Р°РєР¶Рµ РїРѕ `X-Api-Key`) |
-| `terminal` | `demo` | `passenger_terminal` | РђРІС‚РѕСЂРёР·Р°С†РёСЏ РІРµР±-РєР°Р±РёРЅРµС‚Р° РїР°СЃСЃР°Р¶РёСЂР°, РјРѕР±РёР»СЊРЅРѕРіРѕ СЃРєР°РЅРµСЂР° Рё Telegram-Р±РѕС‚Р° |
+| `admin` | `skycare_admin` | `admin` | Обзор, 90-дневный календарь рейсов (read-only), неограниченный поиск посадочных, генератор штрихкодов, доступ в `/emulators-gate/` |
+| `airline` | `skycare_airline` | `airline_staff` | 90-дневный календарь рейсов, ввод/изменение задержек (`PATCH /api/v1/flights/{id}/delay`), список пассажиров рейса |
+| `s7dcs` | `demo` | `dcs_provider` | Поставщик DCS: загрузка расписания (`POST /api/v1/flights`, `/import`) и посадочных (также по `X-Api-Key`) |
+| `terminal` | `demo` | `passenger_terminal` | Авторизация веб-кабинета пассажира, мобильного сканера и Telegram-бота |
 
 ---
 
-## РђРІС‚РѕС‚РµСЃС‚С‹ Рё CI
+## Автотесты и CI
 
 ```bash
-# Backend (81 unit / architecture / Spring Boot С‚РµСЃС‚)
+# Backend (81 unit / architecture / Spring Boot тест)
 cd backend && mvn test
 
-# Emulators (20 pytest С‚РµСЃС‚РѕРІ: РїР°СЂС‚РЅС‘СЂС‹, DCS, СЃРєРѕР»СЊР·СЏС‰РёР№ РїСѓР» 42.5k, С€С‚СЂРёС…РєРѕРґС‹)
+# Emulators (20 pytest тестов: партнёры, DCS, скользящий пул 42.5k, штрихкоды)
 cd emulators && pytest -q
 
-# Bot Gateway (9 pytest С‚РµСЃС‚РѕРІ: standby, webhook push, SQLite, 401/404 РѕР±СЂР°Р±РѕС‚РєР°)
+# Bot Gateway (9 pytest тестов: standby, webhook push, SQLite, 401/404 обработка)
 cd bot && pytest -q
 
-# Р’Р°Р»РёРґР°С†РёСЏ docker-compose.yml
+# Валидация docker-compose.yml
 docker compose config -q
 ```
 
-Р”РѕРєСѓРјРµРЅС‚Р°С†РёСЏ РїРѕ РјРѕРґСѓР»СЏРј:
-- [`backend/README.md`](backend/README.md) Рё [`backend/ENDPOINTS.md`](backend/ENDPOINTS.md)
+Документация по модулям:
+- [`backend/README.md`](backend/README.md) и [`backend/ENDPOINTS.md`](backend/ENDPOINTS.md)
 - [`emulators/README.md`](emulators/README.md)
 - [`bot/README.md`](bot/README.md)
 - [`frontend/README.md`](frontend/README.md)

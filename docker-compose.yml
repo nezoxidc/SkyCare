@@ -1,4 +1,4 @@
-﻿name: skycare
+name: skycare
 
 services:
   postgres:
