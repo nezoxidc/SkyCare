@@ -26,6 +26,7 @@ from app.rolling_pool import (
     DEFAULT_TARGET_LOAD_PCT,
     RollingPoolManager,
     rolling_worker,
+    run_rolling_burst,
     run_rolling_tick,
 )
 from app.store import DomainError
@@ -278,8 +279,8 @@ class RollingStartRequest(BaseModel):
     api_key: str = Field(default_factory=lambda: DEFAULT_API_KEY)
     pool_size: int = Field(default=DEFAULT_POOL_SIZE, ge=100, le=200_000)
     flights_per_day: int = Field(default=DEFAULT_FLIGHTS_PER_DAY, ge=1, le=300)
-    horizon_hours: int = Field(default=DEFAULT_HORIZON_HOURS, ge=6, le=72)
-    checkin_open_hours: int = Field(default=DEFAULT_CHECKIN_OPEN_HOURS, ge=1, le=72)
+    horizon_hours: int = Field(default=DEFAULT_HORIZON_HOURS, ge=6, le=2160)
+    checkin_open_hours: int = Field(default=DEFAULT_CHECKIN_OPEN_HOURS, ge=1, le=168)
     target_load_pct: int = Field(default=DEFAULT_TARGET_LOAD_PCT, ge=10, le=100)
     cooldown_minutes: int = Field(default=DEFAULT_COOLDOWN_MINUTES, ge=0, le=1440)
     rate_per_sec: float | None = Field(default=None, ge=0.1, le=50.0)
@@ -289,6 +290,13 @@ class RollingStartRequest(BaseModel):
 
 class RollingRateRequest(BaseModel):
     rate_per_sec: float = Field(ge=0.1, le=50.0)
+
+
+class RollingBurstRequest(BaseModel):
+    count: int = Field(default=500, ge=1, le=5000)
+    target_url: str = Field(default_factory=lambda: DEFAULT_BACKEND_URL)
+    api_key: str = Field(default_factory=lambda: DEFAULT_API_KEY)
+    concurrency: int = Field(default=20, ge=1, le=50)
 
 
 def _apply_rolling_pacing(pool: RollingPoolManager, req: RollingStartRequest) -> None:
@@ -301,7 +309,7 @@ def _apply_rolling_pacing(pool: RollingPoolManager, req: RollingStartRequest) ->
         pool.batch_size = batch
         pool.rate_per_sec = round(max(0.1, min(50.0, batch / interval)), 2)
     else:
-        pool.set_rate(DEFAULT_RATE_PER_SEC)
+        pool.set_rate(pool.rate_per_sec or DEFAULT_RATE_PER_SEC)
 
 
 async def _post_checkin(client: httpx.AsyncClient, target_url: str, api_key: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -586,7 +594,7 @@ async def load_test(req: LoadTestRequest) -> dict[str, Any]:
     }
 
 
-@router.get("/rolling/status", summary="Статус скользящего пула пассажиров (30 000 уникальных с повторным использованием улетевших)")
+@router.get("/rolling/status", summary="Статус скользящего пула пассажиров (42 500 уникальных, расписание 90 дн)")
 def rolling_status() -> dict[str, Any]:
     return rolling_pool.snapshot()
 
@@ -611,10 +619,22 @@ async def rolling_start(req: RollingStartRequest) -> dict[str, Any]:
     return {"status": "started", **rolling_pool.snapshot()}
 
 
-@router.post("/rolling/rate", summary="Обновить частоту скользящего потока на лету (рег/с)")
+@router.post("/rolling/rate", summary="Обновить частоту скользящего потока (рег/с) — работает и при остановленном потоке")
 async def rolling_set_rate(req: RollingRateRequest) -> dict[str, Any]:
     applied = rolling_pool.set_rate(req.rate_per_sec)
     return {"status": "updated", "rate_per_sec": applied, **rolling_pool.snapshot()}
+
+
+@router.post("/rolling/burst", summary="Быстро добавить заданное число пассажиров вне фонового потока")
+async def rolling_burst(req: RollingBurstRequest) -> dict[str, Any]:
+    rolling_pool.target_url = _resolve_target_url(req.target_url)
+    rolling_pool.api_key = _resolve_api_key(req.api_key)
+    rolling_pool.gen_dir = GEN_DIR
+    await asyncio.to_thread(rolling_pool.ensure_pool, rolling_pool.pool_size)
+    limits = httpx.Limits(max_connections=max(20, req.concurrency * 2))
+    async with httpx.AsyncClient(timeout=30.0, trust_env=False, limits=limits) as client:
+        res = await run_rolling_burst(rolling_pool, client, req.count, req.concurrency)
+    return {**res, "state": rolling_pool.snapshot()}
 
 
 @router.post("/rolling/stop", summary="Остановить скользящий поток пассажиров")
@@ -639,6 +659,6 @@ async def rolling_tick(req: RollingStartRequest | None = None) -> dict[str, Any]
         rolling_pool.cooldown_minutes = req.cooldown_minutes
         _apply_rolling_pacing(rolling_pool, req)
     rolling_pool.gen_dir = GEN_DIR
-    async with httpx.AsyncClient(timeout=20.0, trust_env=False) as client:
+    async with httpx.AsyncClient(timeout=30.0, trust_env=False) as client:
         res = await run_rolling_tick(rolling_pool, client)
     return {**res, "state": rolling_pool.snapshot()}

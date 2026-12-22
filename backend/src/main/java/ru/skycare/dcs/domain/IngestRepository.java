@@ -29,5 +29,13 @@ public interface IngestRepository {
 
     List<StoredCheckIn> latestCheckIns(int limit);
 
+    /**
+     * Поиск и постраничная выдача по всем посадочным талонам без ограничения по размеру выборки.
+     */
+    default StoredCheckInPage searchCheckIns(String query, int offset, int limit) {
+        List<StoredCheckIn> items = latestCheckIns(limit);
+        return new StoredCheckInPage(items, items.size(), false);
+    }
+
     IngestStats stats(long duplicatesRejected);
 }

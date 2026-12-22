@@ -9,6 +9,7 @@ import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -19,7 +20,11 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import ru.skycare.common.time.MoscowTime;
 import ru.skycare.flight.domain.DelaySource;
 import ru.skycare.flight.domain.Flight;
+import ru.skycare.flight.domain.FlightCalendarDay;
+import ru.skycare.flight.domain.FlightPage;
 import ru.skycare.flight.domain.FlightRepository;
+import ru.skycare.flight.domain.FlightSearchQuery;
+import ru.skycare.flight.domain.FlightStatus;
 
 /**
  * Реализация FlightRepository поверх 9-табличной схемы PostgreSQL
@@ -193,6 +198,111 @@ public class JdbcFlightRepository implements FlightRepository {
     }
 
     @Override
+    public List<FlightCalendarDay> calendar(int days) {
+        int safeDays = Math.max(1, Math.min(days, 120));
+        LocalDateTime nowMsk = LocalDateTime.now(clock);
+        OffsetDateTime fromMsk = MoscowTime.toOffsetDateTime(nowMsk);
+        OffsetDateTime toMsk = MoscowTime.toOffsetDateTime(nowMsk.plusDays(safeDays));
+        String sql = """
+                SELECT (COALESCE(d.new_departure_time, f.actual_departure, f.scheduled_departure) AT TIME ZONE 'Europe/Moscow')::date AS day_date,
+                       COUNT(*) AS total_flights,
+                       COUNT(*) FILTER (WHERE COALESCE(d.new_departure_time, f.actual_departure) > f.scheduled_departure) AS delayed_flights
+                FROM data.flights f
+                LEFT JOIN LATERAL (
+                    SELECT fd.new_departure_time
+                    FROM data.delays fd
+                    WHERE fd.flight_id = f.id
+                    ORDER BY fd.recorded_at DESC, fd.id DESC
+                    LIMIT 1
+                ) d ON TRUE
+                WHERE COALESCE(d.new_departure_time, f.actual_departure, f.scheduled_departure) > ?
+                  AND COALESCE(d.new_departure_time, f.actual_departure, f.scheduled_departure) <= ?
+                GROUP BY day_date
+                ORDER BY day_date ASC
+                """;
+        return jdbc.query(sql, (rs, n) -> new FlightCalendarDay(
+                rs.getDate("day_date").toLocalDate(),
+                rs.getLong("total_flights"),
+                rs.getLong("delayed_flights")),
+                fromMsk, toMsk);
+    }
+
+    @Override
+    public FlightPage search(FlightSearchQuery query) {
+        LocalDateTime nowMsk = LocalDateTime.now(clock);
+        OffsetDateTime fromMsk = MoscowTime.toOffsetDateTime(nowMsk);
+        StringBuilder where = new StringBuilder(
+                " WHERE COALESCE(d.new_departure_time, f.actual_departure, f.scheduled_departure) > ?");
+        List<Object> params = new ArrayList<>();
+        params.add(fromMsk);
+
+        if (query.date() != null) {
+            where.append(" AND (COALESCE(d.new_departure_time, f.actual_departure, f.scheduled_departure) AT TIME ZONE 'Europe/Moscow')::date = ?");
+            params.add(Date.valueOf(query.date()));
+        }
+        if (query.fromDate() != null) {
+            where.append(" AND (COALESCE(d.new_departure_time, f.actual_departure, f.scheduled_departure) AT TIME ZONE 'Europe/Moscow')::date >= ?");
+            params.add(Date.valueOf(query.fromDate()));
+        }
+        if (query.toDate() != null) {
+            where.append(" AND (COALESCE(d.new_departure_time, f.actual_departure, f.scheduled_departure) AT TIME ZONE 'Europe/Moscow')::date <= ?");
+            params.add(Date.valueOf(query.toDate()));
+        }
+        if (query.status() == FlightStatus.DELAYED) {
+            where.append(" AND COALESCE(d.new_departure_time, f.actual_departure) > f.scheduled_departure");
+        } else if (query.status() == FlightStatus.SCHEDULED) {
+            where.append(" AND (COALESCE(d.new_departure_time, f.actual_departure) IS NULL OR COALESCE(d.new_departure_time, f.actual_departure) <= f.scheduled_departure)");
+        }
+        if (query.airport() != null) {
+            String code = norm(query.airport());
+            where.append(" AND (UPPER(TRIM(dep.iata_code)) = ? OR UPPER(TRIM(arr.iata_code)) = ?)");
+            params.add(code);
+            params.add(code);
+        }
+        if (query.q() != null) {
+            String pattern = "%" + escapeLike(norm(query.q())) + "%";
+            where.append(" AND (UPPER(f.flight_number) LIKE ? ESCAPE '\\' OR UPPER(TRIM(dep.iata_code)) LIKE ? ESCAPE '\\' OR UPPER(TRIM(arr.iata_code)) LIKE ? ESCAPE '\\')");
+            params.add(pattern);
+            params.add(pattern);
+            params.add(pattern);
+        }
+
+        String fromJoins = """
+                FROM data.flights f
+                JOIN dictionaries.airlines a ON a.id = f.airline_id
+                JOIN dictionaries.airports dep ON dep.id = f.departure_airport_id
+                JOIN dictionaries.airports arr ON arr.id = f.arrival_airport_id
+                LEFT JOIN LATERAL (
+                    SELECT fd.new_departure_time, fd.reason
+                    FROM data.delays fd
+                    WHERE fd.flight_id = f.id
+                    ORDER BY fd.recorded_at DESC, fd.id DESC
+                    LIMIT 1
+                ) d ON TRUE
+                """;
+        Long totalObj = jdbc.queryForObject("SELECT COUNT(*) " + fromJoins + where, Long.class, params.toArray());
+        long total = totalObj == null ? 0L : totalObj;
+        long offset = query.offset();
+        if (total == 0L || offset >= total) {
+            return new FlightPage(List.of(), total, false);
+        }
+
+        List<Object> dataParams = new ArrayList<>(params.size() + 2);
+        dataParams.addAll(params);
+        dataParams.add(query.size());
+        dataParams.add(offset);
+
+        String dataSql = SELECT_BASE + where + """
+                 ORDER BY (COALESCE(d.new_departure_time, f.actual_departure) IS NULL OR COALESCE(d.new_departure_time, f.actual_departure) <= f.scheduled_departure),
+                          COALESCE(d.new_departure_time, f.actual_departure, f.scheduled_departure) ASC,
+                          f.id ASC
+                 LIMIT ? OFFSET ?
+                """;
+        List<Flight> items = jdbc.query(dataSql, JdbcFlightRepository::mapFlight, dataParams.toArray());
+        return new FlightPage(items, total, offset + items.size() < total);
+    }
+
+    @Override
     public void save(Flight flight) {
         Long dbId = parseDbId(flight.id());
         if (dbId == null || flight.actualDeparture() == null) {
@@ -327,5 +437,9 @@ public class JdbcFlightRepository implements FlightRepository {
 
     private static String norm(String s) {
         return s == null ? "" : s.trim().toUpperCase(Locale.ROOT);
+    }
+
+    private static String escapeLike(String s) {
+        return s.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
     }
 }

@@ -4,6 +4,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import java.util.List;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -14,6 +15,7 @@ import ru.skycare.auth.application.AccessControl;
 import ru.skycare.auth.domain.Role;
 import ru.skycare.dcs.application.DcsIngestService;
 import ru.skycare.dcs.application.DcsIngestSettings;
+import ru.skycare.dcs.domain.StoredCheckInPage;
 
 /**
  * Шлюз приёма регистраций пассажиров (посадочных талонов) от внешних поставщиков DCS (S7 / Astra DCS / Leonardo).
@@ -69,14 +71,21 @@ public class DcsIngestController {
 
     @GetMapping("/api/v1/integrations/dcs/check-ins")
     @Operation(
-            summary = "Последние принятые регистрации",
-            description = "Возвращает последние N принятых посадочных талонов из БД (по умолчанию 25). Доступ: Bearer (airline_staff, admin, dcs_provider, passenger_terminal) или X-Api-Key.")
-    public List<StoredCheckInResponse> latest(
+            summary = "Поиск и список принятых регистраций",
+            description = "Серверный поиск (q по pnr, ФИО, телефону, рейсу, месту и дате вылета МСК) и пагинация (offset, limit 1..500, по умолчанию 50) по всем посадочным талонам в data.passes с заголовками X-Total-Count и X-Has-More. Доступ: Bearer (airline_staff, admin, dcs_provider, passenger_terminal) или X-Api-Key.")
+    public ResponseEntity<List<StoredCheckInResponse>> latest(
             @RequestHeader(value = AUTH, required = false) String authHeader,
             @RequestHeader(value = API_KEY, required = false) String apiKey,
-            @RequestParam(value = "limit", defaultValue = "25") int limit) {
+            @RequestParam(value = "q", required = false) String q,
+            @RequestParam(value = "offset", defaultValue = "0") int offset,
+            @RequestParam(value = "limit", defaultValue = "50") int limit) {
         requireReadAccess(authHeader, apiKey);
-        return ingest.latestCheckIns(limit).stream().map(StoredCheckInResponse::from).toList();
+        StoredCheckInPage page = ingest.searchCheckIns(q, offset, limit);
+        List<StoredCheckInResponse> body = page.items().stream().map(StoredCheckInResponse::from).toList();
+        return ResponseEntity.ok()
+                .header("X-Total-Count", Long.toString(page.totalCount()))
+                .header("X-Has-More", Boolean.toString(page.hasMore()))
+                .body(body);
     }
 
     private void requireProviderAccess(String authHeader, String apiKey) {

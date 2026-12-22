@@ -4,15 +4,22 @@ import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicLong;
 import ru.skycare.common.time.MoscowTime;
 import ru.skycare.flight.domain.Flight;
+import ru.skycare.flight.domain.FlightCalendarDay;
+import ru.skycare.flight.domain.FlightPage;
 import ru.skycare.flight.domain.FlightRepository;
+import ru.skycare.flight.domain.FlightSearchQuery;
+import ru.skycare.flight.domain.FlightStatus;
 
 public class InMemoryFlightRepository implements FlightRepository {
     public static final int DEFAULT_WINDOW_HOURS = 48;
@@ -59,6 +66,73 @@ public class InMemoryFlightRepository implements FlightRepository {
                     return dep != null && dep.isAfter(now) && !dep.isAfter(horizon);
                 })
                 .toList();
+    }
+
+    @Override
+    public synchronized List<FlightCalendarDay> calendar(int days) {
+        int safeDays = Math.max(1, Math.min(days, 120));
+        LocalDateTime now = LocalDateTime.now(clock);
+        LocalDateTime horizon = now.plusDays(safeDays);
+        Map<LocalDate, long[]> countsByDay = new TreeMap<>();
+        for (Flight f : byId.values()) {
+            LocalDateTime dep = f.effectiveDeparture();
+            if (dep == null || !dep.isAfter(now) || dep.isAfter(horizon)) {
+                continue;
+            }
+            LocalDate day = dep.toLocalDate();
+            long[] counts = countsByDay.computeIfAbsent(day, k -> new long[2]);
+            counts[0]++;
+            if (f.status() == FlightStatus.DELAYED) {
+                counts[1]++;
+            }
+        }
+        List<FlightCalendarDay> result = new ArrayList<>(countsByDay.size());
+        for (Map.Entry<LocalDate, long[]> entry : countsByDay.entrySet()) {
+            result.add(new FlightCalendarDay(entry.getKey(), entry.getValue()[0], entry.getValue()[1]));
+        }
+        return result;
+    }
+
+    @Override
+    public synchronized FlightPage search(FlightSearchQuery query) {
+        LocalDateTime now = LocalDateTime.now(clock);
+        String needle = query.q() == null ? null : query.q().toUpperCase(Locale.ROOT);
+        List<Flight> matched = byId.values().stream()
+                .filter(f -> {
+                    LocalDateTime dep = f.effectiveDeparture();
+                    if (dep == null || !dep.isAfter(now)) return false;
+                    LocalDate effectiveDate = dep.toLocalDate();
+                    if (query.date() != null && !effectiveDate.equals(query.date())) return false;
+                    if (query.fromDate() != null && effectiveDate.isBefore(query.fromDate())) return false;
+                    if (query.toDate() != null && effectiveDate.isAfter(query.toDate())) return false;
+                    if (query.status() != null && f.status() != query.status()) return false;
+                    if (query.airport() != null
+                            && !query.airport().equalsIgnoreCase(f.origin())
+                            && !query.airport().equalsIgnoreCase(f.destination())) {
+                        return false;
+                    }
+                    if (needle != null) {
+                        boolean matchNumber = f.flightNumber() != null && f.flightNumber().toUpperCase(Locale.ROOT).contains(needle);
+                        boolean matchOrigin = f.origin() != null && f.origin().toUpperCase(Locale.ROOT).contains(needle);
+                        boolean matchDest = f.destination() != null && f.destination().toUpperCase(Locale.ROOT).contains(needle);
+                        if (!matchNumber && !matchOrigin && !matchDest) return false;
+                    }
+                    return true;
+                })
+                .sorted(Comparator
+                        .comparing((Flight f) -> f.status() != FlightStatus.DELAYED)
+                        .thenComparing(Flight::effectiveDeparture)
+                        .thenComparing(Flight::id))
+                .toList();
+        long total = matched.size();
+        long offset = query.offset();
+        if (offset >= total) {
+            return new FlightPage(List.of(), total, false);
+        }
+        int start = (int) offset;
+        int end = (int) Math.min(total, offset + query.size());
+        List<Flight> items = List.copyOf(matched.subList(start, end));
+        return new FlightPage(items, total, end < total);
     }
 
     @Override
