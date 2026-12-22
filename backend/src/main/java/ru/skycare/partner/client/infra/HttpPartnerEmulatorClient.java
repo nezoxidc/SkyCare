@@ -40,6 +40,7 @@ public class HttpPartnerEmulatorClient implements PartnerEmulatorClient {
         int readMs = readTimeoutMs > 0 ? readTimeoutMs : 5000;
         this.readTimeout = Duration.ofMillis(readMs);
         this.http = HttpClient.newBuilder()
+                .version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(Duration.ofMillis(connectMs))
                 .build();
     }
